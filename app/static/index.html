@@ -13,7 +13,7 @@
   <meta name="theme-color" content="#080e1d">
   <meta name="description" content="Towerlink is a quick strategy game about connecting towers, sending units and conquering the map.">
   <title>Towerlink — Connect. Grow. Conquer.</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4.3.0">
+  <link rel="stylesheet" href="/static/styles.css?v=4.4.0">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -43,6 +43,29 @@
           <div class="feature"><span class="feature-icon">◈</span><span>Grow your power</span></div>
           <div class="feature"><span class="feature-icon">✦</span><span>Win the map</span></div>
         </div>
+
+        <!-- Simple instructions are shown before the player enters a name. -->
+        <section class="welcome-instructions" aria-labelledby="welcomeInstructionsTitle">
+          <div class="welcome-section-label" id="welcomeInstructionsTitle">HOW TO PLAY</div>
+          <div class="welcome-instruction-grid">
+            <article class="welcome-instruction">
+              <span class="instruction-number">01</span>
+              <div><strong>Grow your towers</strong><p>Unconnected blue towers gain one level per growth tick, up to level 60.</p></div>
+            </article>
+            <article class="welcome-instruction">
+              <span class="instruction-number">02</span>
+              <div><strong>Make a connection</strong><p>Tap one of your blue towers, then tap a neighbouring tower. Soldiers travel automatically.</p></div>
+            </article>
+            <article class="welcome-instruction">
+              <span class="instruction-number">03</span>
+              <div><strong>Expand your network</strong><p>Level 20 allows 2 outgoing links; level 30 allows 3. Enemy towers can counterattack.</p></div>
+            </article>
+            <article class="welcome-instruction">
+              <span class="instruction-number">04</span>
+              <div><strong>Conquer the sector</strong><p>Capture every tower to win. Use the same player name later to continue your saved campaign.</p></div>
+            </article>
+          </div>
+        </section>
       </div>
       <div class="login-card">
         <div class="login-card-top"><div class="mini-emblem">TL</div><span class="save-label"><span class="save-dot"></span> LOCAL SAVE</span></div>
@@ -56,6 +79,30 @@
         <div class="login-hint" id="loginHint">Use the same name next time to continue your campaign.</div>
         <div class="login-error" id="loginError" role="alert"></div>
       </div>
+
+      <!-- Public score table: only display names, progress and points are shown. -->
+      <section class="welcome-leaderboard" aria-labelledby="leaderboardTitle">
+        <div class="leaderboard-heading">
+          <div>
+            <div class="welcome-section-label">COMMANDER RANKINGS</div>
+            <h2 id="leaderboardTitle">Top players</h2>
+            <p>Best five campaign scores so far.</p>
+          </div>
+          <div class="leaderboard-status" id="leaderboardStatus" aria-live="polite">Loading scores…</div>
+        </div>
+        <div class="leaderboard-table-wrap">
+          <table class="leaderboard-table">
+            <thead>
+              <tr><th scope="col">RANK</th><th scope="col">PLAYER</th><th scope="col">LEVEL</th><th scope="col">POINTS</th></tr>
+            </thead>
+            <tbody id="leaderboardRows">
+              <tr><td colspan="4" class="leaderboard-message">Loading the leaderboard…</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="leaderboard-footnote">Ranked by campaign points. The level shows where each player is currently playing or paused.</div>
+      </section>
+
       <div class="welcome-orbit orbit-a"></div>
       <div class="welcome-orbit orbit-b"></div>
     </section>
@@ -162,7 +209,7 @@
   </main>
 
   <!-- Load pure rules first; game.js expects window.TowerlinkRules to exist. -->
-  <script src="/static/game-rules.js?v=4.3.0" defer></script>
-  <script src="/static/game.js?v=4.3.0" defer></script>
+  <script src="/static/game-rules.js?v=4.4.0" defer></script>
+  <script src="/static/game.js?v=4.4.0" defer></script>
 </body>
 </html>

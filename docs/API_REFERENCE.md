@@ -16,7 +16,7 @@ When the server is running, FastAPI also provides an interactive reference at:
 | GET | `/api/players/{username}` | Read the complete profile. |
 | GET | `/api/players/{username}/progress` | Read campaign progress and active game. |
 | PUT | `/api/players/{username}/progress` | Save campaign progress and active game. |
-| GET | `/api/leaderboard` | Return the top ten score records. |
+| GET | `/api/leaderboard` | Return up to five players, their current level and campaign points. |
 
 ## Examples
 
@@ -45,11 +45,19 @@ curl -X POST http://localhost:8080/api/players \
 
 The same name loads the existing profile. Names are case-insensitive profile identifiers; they are not passwords.
 
-### Read the leaderboard
+### Read the top-five leaderboard
 
 ```bash
 curl http://localhost:8080/api/leaderboard
 ```
+
+The response contains up to five public records, ordered by campaign points
+(`total_score`, highest first). Each entry includes `display_name`,
+`current_level`, `highest_level`, `total_score`, `best_score` and `wins`. The
+welcome screen displays the saved current level and campaign points.
+If only two players have profiles, the API returns two entries; it does not
+create placeholder players. Private usernames and saved game snapshots are
+never included in this public list.
 
 ## HTTP errors you may encounter
 

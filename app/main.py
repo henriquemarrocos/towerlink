@@ -70,7 +70,7 @@ DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 # into HTTP endpoints. The built-in API documentation is available at /docs.
 app = FastAPI(
     title="Towerlink",
-    version="0.4.3",
+    version="0.4.4",
     description=(
         "Local browser game server. Serves the game and stores player progress "
         "in SQLite. The game simulation itself runs in the browser."
@@ -433,17 +433,26 @@ def save_progress(username: str, payload: ProgressRequest) -> dict[str, Any]:
     return player_to_dict(updated)
 
 
-@app.get("/api/leaderboard", summary="Read the top ten player scores")
+@app.get("/api/leaderboard", summary="Read the top five player scores")
 def leaderboard() -> list[dict[str, Any]]:
-    """Return the ten highest campaign records, ordered by total score.
+    """Return up to five players, ordered by their campaign points.
 
-    The browser may use this endpoint for a leaderboard. It deliberately
-    returns only public display fields, not the private saved-game snapshot.
+    The welcome screen calls this endpoint before a player enters a name. The
+    list is intentionally limited to five rows, but SQLite naturally returns
+    fewer than five when fewer player profiles exist.
+
+    ``total_score`` is the points value shown in the table. ``current_level``
+    tells visitors which sector the player is currently playing or last saved;
+    ``highest_level`` shows the furthest sector they have unlocked. Only public
+    ranking fields are returned. Names, scores and levels are safe to display,
+    while usernames and private saved-game snapshots are deliberately omitted.
     """
     with db_session() as conn:
         rows = conn.execute(
-            "SELECT display_name, total_score, best_score, wins FROM players "
-            "ORDER BY total_score DESC, best_score DESC LIMIT 10"
+            "SELECT display_name, current_level, highest_level, total_score, best_score, wins "
+            "FROM players "
+            "ORDER BY total_score DESC, highest_level DESC, best_score DESC, display_name COLLATE NOCASE ASC "
+            "LIMIT 5"
         ).fetchall()
     return [dict(row) for row in rows]
 

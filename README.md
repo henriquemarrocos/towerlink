@@ -1,6 +1,6 @@
 # Towerlink — browser strategy game
 
-**Updated build:** tower link-capacity badges, immediate level-60 relays with no soldier stockpile, and team-aware coloured routes (v4.3.0 static assets).
+**Updated build:** tower link-capacity badges, immediate level-60 relays, team-aware coloured routes, welcome-screen instructions and a live top-five leaderboard (v4.4.0 static assets).
 
 Towerlink is a small, mobile-friendly strategy game that runs in a web browser. The player connects towers, sends soldiers along directional routes, captures neutral and rival towers, and works through a six-sector campaign.
 
@@ -78,7 +78,8 @@ Towerlink/
 │       ├── game-rules.js       # Testable tower and dispatch rule functions
 │       └── game.js             # Campaign, game loop, AI, interaction and drawing
 ├── tests/
-│   └── game-rules.test.cjs     # Automated checks for important game rules
+│   ├── game-rules.test.cjs     # Automated checks for important game rules
+│   └── test_leaderboard.py     # Automated checks for the top-five API
 ├── docs/
 │   ├── PROJECT_GUIDE.md        # Beginner-friendly map of the project
 │   ├── MAIN_PY_GUIDE.md        # Detailed explanation of app/main.py
@@ -121,9 +122,10 @@ The tests use Node.js and its built-in test runner. From the project folder:
 
 ```bash
 node --test tests/game-rules.test.cjs
+python -m unittest discover -s tests -p "test_*.py"
 ```
 
-The current suite contains 21 checks for the level-60 cap, tower growth, reinforcements, enemy attacks, link limits and visible capacity badges, simultaneous dispatch, immediate relay forwarding, no relay stockpiling or multiplication, same-tick relay merging, old-save cleanup, same-team route replacement, enemy counterattacks, team-specific flight cancellation and blue/red route styling.
+The JavaScript suite contains 21 checks for tower growth, link limits, route direction and immediate level-60 forwarding. The Python suite checks that the welcome-screen leaderboard sorts by points, shows no more than five players, returns fewer when fewer profiles exist, and does not expose private save data.
 
 ## Important limitations
 

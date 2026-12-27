@@ -9,7 +9,7 @@ This guide explains the Python file that runs Towerlink's local web server. You 
 1. Sends the game page and its static files to your browser.
 2. Creates or finds a player profile by name.
 3. Saves and loads player scores, campaign progress and the active board.
-4. Returns the top ten players for a leaderboard.
+4. Returns up to five players for the welcome-screen leaderboard.
 
 **It does not run the battle.** The tower simulation, AI, connections, travelling soldiers, animations and game rules are in the JavaScript files under `app/static/`.
 
@@ -101,7 +101,7 @@ These endpoints are called by `app/static/game.js`. You can also view an interac
 | `GET` | `/api/players/{username}` | Read the complete profile. |
 | `GET` | `/api/players/{username}/progress` | Read campaign progress and saved active game. |
 | `PUT` | `/api/players/{username}/progress` | Save scores, campaign position and active game. |
-| `GET` | `/api/leaderboard` | Read the top ten score records. |
+| `GET` | `/api/leaderboard` | Read up to five players, their current level and campaign points. |
 
 #### Example: create or load a player
 
@@ -174,3 +174,7 @@ At the bottom of the file:
 ## Important security note
 
 A player name is only a profile label. There are no passwords or user permissions in this MVP. Anyone who can reach the server can request or update a profile by name. Use it locally or on a private, trusted network. Do not expose it directly to the public internet without adding proper authentication and other security protections.
+
+## Welcome-screen leaderboard
+
+`GET /api/leaderboard` returns up to five players ordered by campaign points. Each public entry includes the display name, current level, highest unlocked level and score. The API returns fewer than five entries when fewer profiles exist and never returns private saved-game data. The browser displays the currently saved level (`current_level`) and points (`total_score`).

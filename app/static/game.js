@@ -200,6 +200,77 @@
     return payload;
   }
 
+  /**
+   * Load and display the five highest campaign scores on the welcome screen.
+   * The API returns fewer than five rows when fewer player profiles exist.
+   * Dynamic player names are assigned with textContent, never HTML, so a name
+   * typed by a player cannot inject markup into the page.
+   */
+  async function loadLeaderboard() {
+    const rows = $("leaderboardRows");
+    const status = $("leaderboardStatus");
+    if (!rows || !status) return;
+
+    status.textContent = "Loading scores…";
+    rows.replaceChildren();
+    const loadingRow = document.createElement("tr");
+    const loadingCell = document.createElement("td");
+    loadingCell.colSpan = 4;
+    loadingCell.className = "leaderboard-message";
+    loadingCell.textContent = "Loading the leaderboard…";
+    loadingRow.append(loadingCell);
+    rows.append(loadingRow);
+
+    try {
+      const players = await api("/leaderboard");
+      rows.replaceChildren();
+
+      if (!Array.isArray(players) || players.length === 0) {
+        const emptyRow = document.createElement("tr");
+        const emptyCell = document.createElement("td");
+        emptyCell.colSpan = 4;
+        emptyCell.className = "leaderboard-message";
+        emptyCell.textContent = "No players yet. Enter your name and be the first commander on the board!";
+        emptyRow.append(emptyCell);
+        rows.append(emptyRow);
+        status.textContent = "0 players";
+        return;
+      }
+
+      players.slice(0, 5).forEach((entry, index) => {
+        const row = document.createElement("tr");
+        const rank = document.createElement("td");
+        const name = document.createElement("td");
+        const level = document.createElement("td");
+        const points = document.createElement("td");
+
+        rank.className = "rank-cell";
+        name.className = "player-cell";
+        level.className = "level-cell";
+        points.className = "points-cell";
+        rank.textContent = `#${index + 1}`;
+        name.textContent = entry.display_name || "Unknown commander";
+        level.textContent = `Level ${Math.max(1, Number(entry.current_level) || 1)}`;
+        points.textContent = fmt(entry.total_score);
+
+        row.append(rank, name, level, points);
+        rows.append(row);
+      });
+      status.textContent = `${players.length} ${players.length === 1 ? "player" : "players"} shown`;
+    } catch (error) {
+      rows.replaceChildren();
+      const errorRow = document.createElement("tr");
+      const errorCell = document.createElement("td");
+      errorCell.colSpan = 4;
+      errorCell.className = "leaderboard-message";
+      errorCell.textContent = "Scores are temporarily unavailable. Please refresh the page to try again.";
+      errorRow.append(errorCell);
+      rows.append(errorRow);
+      status.textContent = "Could not load scores";
+      console.warn("Leaderboard could not be loaded:", error);
+    }
+  }
+
   function showScreen(screen) {
     $("welcomeScreen").hidden = screen !== "welcome";
     $("gameScreen").hidden = screen !== "game";
@@ -1234,8 +1305,23 @@
     render();
   }
 
-  function switchPlayer() {
-    if (state && !gameEnded) saveProgress();
+  async function switchPlayer() {
+    // Finish any save already in progress before sending one final up-to-date
+    // snapshot. This makes sure the welcome-screen leaderboard includes the
+    // score and level from the match the player is leaving.
+    if (player && profile && state) {
+      if (saveInFlight) {
+        await new Promise((resolve) => {
+          const waitForCurrentSave = () => {
+            if (saveInFlight) window.setTimeout(waitForCurrentSave, 25);
+            else resolve();
+          };
+          waitForCurrentSave();
+        });
+      }
+      await saveProgress(gameEnded ? null : undefined);
+    }
+
     player = null;
     profile = null;
     state = null;
@@ -1246,6 +1332,7 @@
     $("resultModal").hidden = true;
     $("playerInput").value = localStorage.getItem("towerlink.lastPlayer") || "";
     showScreen("welcome");
+    await loadLeaderboard();
   }
 
   /** Connect page buttons, keyboard actions, touch input and save-on-exit. */
@@ -1319,6 +1406,7 @@
     const lastPlayer = localStorage.getItem("towerlink.lastPlayer");
     if (lastPlayer) $("playerInput").value = lastPlayer;
     showScreen("welcome");
+    loadLeaderboard();
   }
 
   init();

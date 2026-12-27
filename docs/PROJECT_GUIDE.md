@@ -26,7 +26,8 @@ Towerlink/
 │       └── game.js             Campaign, AI, game loop, controls and rendering
 │
 ├── tests/
-│   └── game-rules.test.cjs     Automated checks for key game rules
+│   ├── game-rules.test.cjs     Automated checks for key game rules
+│   └── test_leaderboard.py     Checks the welcome-screen top-five list
 │
 ├── docs/
 │   ├── MAIN_PY_GUIDE.md        Detailed beginner's guide to main.py
@@ -46,7 +47,7 @@ Towerlink/
 - A tower rule is wrong: start with `app/static/game-rules.js` and its tests. The small number badge is drawn by `game.js` and styled by `styles.css`.
 - A rule seems correct but behaves incorrectly in a match: inspect the simulation in `app/static/game.js`, especially `tick()`, `resolveFlight()` and `connectTowers()`.
 - A player profile or save is not working: start with `app/main.py` and `docs/MAIN_PY_GUIDE.md`.
-- A button or label is missing: `app/static/index.html` defines the page structure; `game.js` wires up its behaviour.
+- A button or label is missing: `app/static/index.html` defines the page structure; `game.js` wires up its behaviour. The player instructions and top-five leaderboard are part of the welcome screen.
 - The page looks wrong on a phone: start with `app/static/styles.css`.
 - The container will not start: check `Dockerfile`, `docker-compose.yml` and the troubleshooting section in `README.md`.
 
@@ -74,6 +75,7 @@ For exact gameplay behaviour, read [GAME_RULES.md](GAME_RULES.md).
 4. The browser rebuilds the board from that snapshot, if one exists.
 5. While playing, the browser sends progress to the API periodically and when important events happen.
 6. SQLite stores the updated profile and active game in the Docker volume.
+7. The welcome screen reads up to five leaderboard entries from the same player table; it refreshes when the app opens and when a player returns to the menu.
 
 The database is not part of the ZIP archive. It lives in Docker's named volume so replacing the application files does not automatically replace player data.
 

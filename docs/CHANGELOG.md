@@ -1,5 +1,16 @@
 # Towerlink change log
 
+## Welcome-screen instructions and top-five leaderboard (v4.4.0)
+
+- Added brief first-screen instructions explaining tower growth, connecting towers, link capacity, counterattacks and the sector victory condition.
+- Added a responsive welcome-screen leaderboard showing up to five player names, their currently saved campaign level and total campaign points.
+- The leaderboard loads from the existing SQLite player database when the welcome screen opens and refreshes when returning to the menu.
+- The API ranks by `total_score` (descending), then highest unlocked level and best score to break ties.
+- Databases with fewer than five profiles return only the profiles that exist; an empty database shows a friendly first-player message.
+- The public leaderboard does not expose usernames or saved game snapshots.
+- Added Python tests for empty, short and full leaderboards, score sorting and public-field privacy.
+- Updated static asset cache version to `4.4.0`.
+
 ## Link-capacity badges and immediate level-60 forwarding (v4.3.0)
 
 - Added a small 1/2/3 badge to every tower (blue, red and neutral). It shows the maximum outgoing connection capacity unlocked by the tower's current level.
