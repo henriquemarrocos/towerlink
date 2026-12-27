@@ -5,8 +5,9 @@ A small, mobile-friendly browser strategy game inspired by the tower-linking and
 ## What is included
 
 - **Browser game:** responsive layout for desktop, tablet and mobile browsers.
-- **Tower linking:** select a blue tower, then select one of its connected neighbours to establish an automatic unit route. Select a route line to disconnect it.
-- **Capture and upgrade:** units travel along routes. Reduce a neutral or rival tower's garrison to zero to capture it. Owned towers produce units automatically and gain a level for every 10 generated or reinforcing units; higher levels improve production speed and capacity.
+- **Tower linking:** select a blue tower, then tap one of its highlighted, connected neighbours to establish an automatic unit route. A tower can maintain 1 outgoing link before level 20, 2 from level 20, and 3 from level 30. Select a blue route line to disconnect it.
+- **Capture and upgrade:** units travel along routes. Reduce a neutral or rival tower's garrison to zero to capture it. Owned towers produce units automatically and gain a level for every 10 generated or friendly reinforcing units. Levels improve production speed and garrison capacity; upgrades stop at level 60.
+- **Level-60 relay towers:** a level-60 tower forwards friendly units that arrive at it through an unused outgoing route instead of storing them. Forwarded units are load-balanced across available links and avoid revisiting towers, so cyclic networks do not trap soldiers in endless loops. The tower's own garrison continues to send units normally.
 - **Opponent AI:** rival towers expand along connected edges and attack the player's network.
 - **Six-level campaign:** each sector introduces a larger network and stronger opposition.
 - **Player profiles:** enter a name to create a profile, or enter the same name to load it again.
@@ -53,12 +54,13 @@ Then open [http://localhost:8000](http://localhost:8000).
 
 ## How to play
 
-1. Tap/click a blue tower to select it.
-2. Tap/click a directly connected neighbouring tower to create a link.
-3. Your tower sends units automatically along that link. Connect more of your towers to build a network.
+1. Tap/click a blue tower to select it. Its valid neighbouring towers glow.
+2. Tap/click a glowing neighbour to create an outgoing link. You can keep adding links up to the tower's current limit.
+3. Your tower sends units automatically along each active link. A tower has 1 outgoing link before level 20, 2 from level 20, and 3 from level 30.
 4. Reduce a neutral or red tower's units to zero to capture it.
 5. Capture every tower in the sector to win and unlock the next one.
-6. Every 10 units generated or received by a tower grants it a level. Higher levels generate units more quickly and hold a larger garrison.
+6. Every 10 generated or friendly received units adds a level. Levels stop at 60; level-60 towers relay incoming friendly units to another connected tower while their own soldiers continue to dispatch.
+7. Use the **Restart** control to reset the current sector. Your player profile and campaign score are kept.
 
 A blue link can be disconnected by clicking/tapping the link line. To create a link in a different direction, deselect the current tower by tapping it again, then select another blue tower.
 
@@ -88,4 +90,4 @@ towerlink/
 
 - Single-player campaign against a basic AI; there is no online multiplayer or real-time networking.
 - Profiles are name-based and have no password protection.
-- The game is a playable MVP rather than a finished commercial release. Balance, additional maps, sound, accessibility and touch testing can be refined in a later iteration.
+- The game is a playable MVP rather than a finished commercial release. The tower-selection flow has been tested with mobile touch events in a browser emulator; testing on physical devices and further balance tuning are still recommended.

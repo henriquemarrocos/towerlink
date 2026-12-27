@@ -107,9 +107,21 @@
   function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
   function fmt(value) { return Math.max(0, Math.floor(value || 0)).toLocaleString(); }
   function levelConfig(level) { return LEVELS[clamp(level, 1, LEVELS.length) - 1]; }
-  function productionMs(tower) { return Math.max(520, 1450 - (tower.level - 1) * 105); }
-  function sendMs(tower) { return Math.max(560, 1180 - (tower.level - 1) * 75); }
-  function unitCap(tower) { return 34 + (tower.level - 1) * 8; }
+  const MAX_TOWER_LEVEL = 60;
+  function productionMs(tower) { return Math.max(520, 1450 - (tower.level - 1) * 15.75); }
+  function sendMs(tower) { return Math.max(560, 1180 - (tower.level - 1) * 10.5); }
+  function unitCap(tower) { return Math.min(500, 34 + (tower.level - 1) * 8); }
+  function levelFromXp(xp) { return clamp(1 + Math.floor(Math.max(0, xp || 0) / 10), 1, MAX_TOWER_LEVEL); }
+  function maxOutgoingLinks(tower) {
+    if (!tower) return 1;
+    if (tower.level >= 30) return 3;
+    if (tower.level >= 20) return 2;
+    return 1;
+  }
+  function outgoingRoutes(tower, team = tower?.team) {
+    if (!tower) return [];
+    return state.routes.filter((route) => route.from === tower.id && route.team === team);
+  }
   function ownerLabel(team) { return team === TEAM.BLUE ? "BLUE CONTROL" : team === TEAM.RED ? "RIVAL CONTROL" : "UNCLAIMED"; }
 
   async function api(path, options = {}) {
@@ -164,7 +176,7 @@
       id, x, y, team, units, name, level: 1, xp: 0, lastProductionAt: now,
     }));
     return {
-      version: 1,
+      version: 2,
       level,
       nodes,
       edges: config.edges.map(([from, to]) => ({ from, to })),
@@ -191,8 +203,8 @@
         id, x, y, team: old.team,
         units: clamp(Number(old.units) || 0, 0, 500),
         name: defaultName,
-        level: clamp(Math.floor(Number(old.level) || 1), 1, 20),
-        xp: clamp(Math.floor(Number(old.xp) || 0), 0, 100000),
+        level: clamp(Math.floor(Number(old.level) || 1), 1, MAX_TOWER_LEVEL),
+        xp: clamp(Math.max(Math.floor(Number(old.xp) || 0), (clamp(Math.floor(Number(old.level) || 1), 1, MAX_TOWER_LEVEL) - 1) * 10), 0, (MAX_TOWER_LEVEL - 1) * 10),
         lastProductionAt: now - clamp(Number(old.prodElapsed) || 0, 0, 3000),
       };
     });
@@ -205,10 +217,13 @@
       from: Number(flight.from), to: Number(flight.to), team: flight.team,
       progress: clamp(Number(flight.progress) || 0, 0, 0.99),
       durationMs: clamp(Number(flight.durationMs) || 1000, 600, 2400),
+      visited: Array.isArray(flight.visited)
+        ? flight.visited.slice(0, 20).map(Number).filter((id) => nodes.some((n) => n.id === id))
+        : [Number(flight.from)],
     })).filter((flight) => nodes.some((n) => n.id === flight.from) && nodes.some((n) => n.id === flight.to) && [TEAM.BLUE, TEAM.RED].includes(flight.team)) : [];
     const elapsedMs = clamp(Number(saved.elapsedMs) || 0, 0, 24 * 60 * 60 * 1000);
     return {
-      version: 1,
+      version: 2,
       level: saved.level,
       nodes,
       edges: config.edges.map(([from, to]) => ({ from, to })),
@@ -226,7 +241,7 @@
     if (!state || gameEnded) return null;
     const now = Date.now();
     return {
-      version: 1,
+      version: 2,
       level: state.level,
       score: state.score,
       levelStartScore: state.levelStartScore,
@@ -242,6 +257,7 @@
       flights: state.flights.map((flight) => ({
         from: flight.from, to: flight.to, team: flight.team,
         progress: flight.progress, durationMs: flight.durationMs,
+        visited: Array.isArray(flight.visited) ? flight.visited.slice(0, 20) : [flight.from],
       })),
     };
   }
@@ -371,8 +387,15 @@
       showToast(`Link disconnected: ${from.name} → ${to.name}`);
       playTone(260, 0.06);
     } else {
+      const activeLinks = outgoingRoutes(from, TEAM.BLUE).length;
+      const linkLimit = maxOutgoingLinks(from);
+      if (activeLinks >= linkLimit) {
+        showToast(`${from.name} is at its ${linkLimit}-link limit. Upgrade to level 20 or 30 for more links.`);
+        playTone(180, 0.08);
+        return;
+      }
       state.routes.push({ from: from.id, to: to.id, team: TEAM.BLUE, nextSendAt: Date.now() + 300 });
-      showToast(`Link established: ${from.name} → ${to.name}`);
+      showToast(`Link established: ${from.name} → ${to.name} (${activeLinks + 1}/${linkLimit})`);
       playTone(620, 0.08);
     }
     inspectedNodeId = from.id;
@@ -380,9 +403,23 @@
     render();
   }
 
+  function closestEventElement(event, selector) {
+    // SVG clicks (especially on touch browsers) can expose nested SVG elements as
+    // the target. Search the composed path first, then fall back to closest().
+    if (typeof event.composedPath === "function") {
+      for (const item of event.composedPath()) {
+        if (item && typeof item.matches === "function" && item.matches(selector)) return item;
+      }
+    }
+    return event.target && typeof event.target.closest === "function"
+      ? event.target.closest(selector)
+      : null;
+  }
+
   function onBoardClick(event) {
     if (!state || paused || gameEnded) return;
-    const routeElement = event.target.closest("[data-route]");
+    if (event.button !== undefined && event.button !== 0) return;
+    const routeElement = closestEventElement(event, "[data-route]");
     if (routeElement) {
       const key = routeElement.getAttribute("data-route");
       const route = state.routes.find((item) => routeId(item) === key);
@@ -394,7 +431,7 @@
       }
       return;
     }
-    const towerElement = event.target.closest("[data-node]");
+    const towerElement = closestEventElement(event, "[data-node]");
     if (!towerElement) return;
     const id = Number(towerElement.getAttribute("data-node"));
     const clicked = nodeById(id);
@@ -404,7 +441,9 @@
       if (clicked.team === TEAM.BLUE) {
         selectedNodeId = clicked.id;
         inspectedNodeId = clicked.id;
-        $("boardTip").textContent = `Now choose a neighbour to link from ${clicked.name}.`;
+        const limit = maxOutgoingLinks(clicked);
+        const used = outgoingRoutes(clicked, TEAM.BLUE).length;
+        $("boardTip").textContent = `Choose a glowing neighbour. ${used}/${limit} outgoing links used.`;
         playTone(440, 0.05);
       } else {
         inspectedNodeId = clicked.id;
@@ -413,10 +452,10 @@
     } else if (selectedNodeId === clicked.id) {
       selectedNodeId = null;
       inspectedNodeId = clicked.id;
-      $("boardTip").textContent = "Tap a blue tower, then tap a linked tower to send units.";
+      $("boardTip").textContent = "Tap a blue tower, then tap one of its glowing neighbours to link it.";
     } else {
       connectTowers(selectedNodeId, clicked.id);
-      $("boardTip").textContent = "Tap a blue tower, then tap a linked tower to send units. Tap a blue link to disconnect it.";
+      $("boardTip").textContent = "Tap a blue tower, then a glowing neighbour. Tap a blue link to disconnect it.";
     }
     render();
   }
@@ -424,13 +463,13 @@
   function makeAiMove(now) {
     const redTowers = state.nodes.filter((node) => node.team === TEAM.RED && node.units >= 5);
     if (!redTowers.length) return;
-    const sources = redTowers.filter((source) => !state.routes.some((route) => route.from === source.id && route.team === TEAM.RED));
+    const sources = redTowers.filter((source) => outgoingRoutes(source, TEAM.RED).length < maxOutgoingLinks(source));
     if (!sources.length) return;
     const source = sources.sort((a, b) => b.units - a.units)[0];
     const neighbours = state.edges
       .filter((edge) => edge.from === source.id || edge.to === source.id)
       .map((edge) => nodeById(edge.from === source.id ? edge.to : edge.from))
-      .filter((node) => node && node.team !== TEAM.RED);
+      .filter((node) => node && node.team !== TEAM.RED && !getRoute(source.id, node.id, TEAM.RED));
     if (!neighbours.length) return;
     neighbours.sort((a, b) => {
       const priorityA = (a.team === TEAM.BLUE ? 100 : 0) - a.units;
@@ -467,17 +506,50 @@
     if (!gameEnded) updateProfileFromState();
   }
 
+  function relayThroughMaxTower(tower, incomingFlight) {
+    if (tower.level < MAX_TOWER_LEVEL || tower.team !== incomingFlight.team) return false;
+
+    // A level-60 tower forwards arriving units instead of storing them. Avoid
+    // immediately bouncing a unit back to the tower it just came from.
+    const visited = new Set([...(incomingFlight.visited || [incomingFlight.from]), tower.id]);
+    const candidates = outgoingRoutes(tower, incomingFlight.team)
+      .filter((route) => !visited.has(route.to));
+    if (!candidates.length) return false;
+
+    // Spread relayed traffic across the least-busy outgoing link.
+    candidates.sort((a, b) => {
+      const loadA = state.flights.filter((flight) => flight.from === a.from && flight.to === a.to && flight.team === a.team).length;
+      const loadB = state.flights.filter((flight) => flight.from === b.from && flight.to === b.to && flight.team === b.team).length;
+      return loadA - loadB || a.nextSendAt - b.nextSendAt || a.to - b.to;
+    });
+    const route = candidates[0];
+    const next = nodeById(route.to);
+    if (!next) return false;
+    state.flights.push({
+      from: tower.id,
+      to: next.id,
+      team: incomingFlight.team,
+      progress: 0,
+      durationMs: clamp(distance(tower, next) * 1.9, 700, 1900),
+      visited: [...visited],
+    });
+    return true;
+  }
+
   function resolveFlight(flight) {
     const target = nodeById(flight.to);
     if (!target) return;
     if (target.team === flight.team) {
+      if (relayThroughMaxTower(target, flight)) return;
       if (target.units < unitCap(target)) {
         target.units += 1;
-        target.xp += 1;
-        const upgradedLevel = 1 + Math.floor(target.xp / 10);
-        if (upgradedLevel > target.level) {
-          target.level = upgradedLevel;
-          if (flight.team === TEAM.BLUE) showToast(`${target.name} upgraded to level ${target.level}.`);
+        if (target.level < MAX_TOWER_LEVEL) {
+          target.xp = Math.min((MAX_TOWER_LEVEL - 1) * 10, target.xp + 1);
+          const upgradedLevel = levelFromXp(target.xp);
+          if (upgradedLevel > target.level) {
+            target.level = upgradedLevel;
+            if (flight.team === TEAM.BLUE) showToast(`${target.name} upgraded to level ${target.level}.`);
+          }
         }
       }
       return;
@@ -561,8 +633,10 @@
         for (let i = 0; i < cycles; i += 1) {
           if (tower.units < unitCap(tower)) {
             tower.units += 1;
-            tower.xp += 1;
-            const newLevel = 1 + Math.floor(tower.xp / 10);
+            if (tower.level < MAX_TOWER_LEVEL) {
+              tower.xp = Math.min((MAX_TOWER_LEVEL - 1) * 10, tower.xp + 1);
+            }
+            const newLevel = levelFromXp(tower.xp);
             if (newLevel > tower.level) {
               tower.level = newLevel;
               if (tower.team === TEAM.BLUE) showToast(`${tower.name} upgraded to level ${tower.level}.`);
@@ -580,21 +654,24 @@
       if (source.units > 1 && now >= route.nextSendAt) {
         source.units -= 1;
         const distanceMs = clamp(distance(source, target) * 1.9, 700, 1900);
-        state.flights.push({ from: source.id, to: target.id, team: route.team, progress: 0, durationMs: distanceMs });
+        state.flights.push({ from: source.id, to: target.id, team: route.team, progress: 0, durationMs: distanceMs, visited: [source.id] });
         route.nextSendAt = now + sendMs(source);
       }
       return true;
     });
 
-    // Move units along their connections and resolve arrivals.
+    // Move this tick's flights. resolveFlight may enqueue a new relay flight,
+    // so keep that new queue separate from the flights being advanced now.
+    const flightsToMove = state.flights;
+    state.flights = [];
     const remainingFlights = [];
-    for (const flight of state.flights) {
+    for (const flight of flightsToMove) {
       flight.progress += dt / flight.durationMs;
       if (flight.progress >= 1) resolveFlight(flight);
       else remainingFlights.push(flight);
       if (gameEnded) break;
     }
-    state.flights = remainingFlights;
+    state.flights = remainingFlights.concat(state.flights);
 
     if (selectedNodeId !== null && nodeById(selectedNodeId)?.team !== TEAM.BLUE) {
       selectedNodeId = null;
@@ -622,6 +699,10 @@
   function render() {
     if (!state) return;
     const selected = selectedNodeId;
+    const selectedTower = selected === null ? null : nodeById(selected);
+    const selectedHasSpace = selectedTower
+      ? outgoingRoutes(selectedTower, TEAM.BLUE).length < maxOutgoingLinks(selectedTower)
+      : false;
     const edgeHtml = state.edges.map((edge) => {
       const a = nodeById(edge.from); const b = nodeById(edge.to);
       const candidate = selected !== null && (edge.from === selected || edge.to === selected);
@@ -643,15 +724,17 @@
       const x = a.x + (b.x - a.x) * flight.progress;
       const y = a.y + (b.y - a.y) * flight.progress;
       const cls = flight.team === TEAM.BLUE ? "blue" : "red";
-      return `<circle class="flight-dot ${cls}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.2"/>`;
+      return `<circle class="flight-dot ${cls}" data-flight-from="${flight.from}" data-flight-to="${flight.to}" data-flight-team="${flight.team}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.2"/>`;
     }).join("");
 
     $("towerLayer").innerHTML = state.nodes.map((tower) => {
       const cls = tower.team;
       const isSelected = tower.id === selected;
+      const existingLink = selectedTower ? getRoute(selectedTower.id, tower.id, TEAM.BLUE) : null;
+      const isConnectTarget = Boolean(selectedTower && tower.id !== selected && edgeExists(selectedTower.id, tower.id) && (selectedHasSpace || existingLink));
       const radius = 27 + Math.min(tower.level - 1, 7) * 1.4;
       const halo = radius + 17;
-      return `<g class="tower-group ${cls}${isSelected ? " selected" : ""}" data-node="${tower.id}" tabindex="0" role="button" aria-label="${tower.name}, ${tower.units} units, ${ownerLabel(tower.team)}">
+      return `<g class="tower-group ${cls}${isSelected ? " selected" : ""}${isConnectTarget ? " connect-target" : ""}" data-node="${tower.id}" tabindex="0" role="button" aria-label="${tower.name}, ${tower.units} units, ${ownerLabel(tower.team)}">
         <circle class="tower-halo" cx="${tower.x}" cy="${tower.y}" r="${halo}"/>
         <circle class="tower-ring" cx="${tower.x}" cy="${tower.y}" r="${radius + 7}"/>
         <circle class="tower-core" cx="${tower.x}" cy="${tower.y}" r="${radius}"/>
@@ -659,7 +742,7 @@
         <text class="tower-number" x="${tower.x}" y="${tower.y + 1}">${fmt(tower.units)}</text>
         <text class="tower-name" x="${tower.x}" y="${tower.y + radius + 22}">${tower.name}</text>
         ${tower.team !== TEAM.NEUTRAL ? `<text class="tower-level" x="${tower.x}" y="${tower.y + radius + 34}">LV ${tower.level}</text>` : ""}
-        <circle class="tower-hit" cx="${tower.x}" cy="${tower.y}" r="${halo + 6}"/>
+        <circle class="tower-hit" data-node="${tower.id}" pointer-events="all" cx="${tower.x}" cy="${tower.y}" r="${halo + 6}"/>
       </g>`;
     }).join("");
 
@@ -696,10 +779,19 @@
     $("detailLevel").textContent = `LV. ${tower.level}`;
     $("detailUnits").textContent = fmt(tower.units);
     $("detailRate").textContent = tower.team === TEAM.NEUTRAL ? "—" : `${(1000 / productionMs(tower)).toFixed(1)} / sec`;
-    $("detailLinks").textContent = String(state.routes.filter((route) => route.from === tower.id && route.team === tower.team).length);
-    const xp = tower.xp % 10;
-    $("upgradeText").textContent = `${xp} / 10`;
-    $("upgradeBar").style.width = `${xp * 10}%`;
+    const linksUsed = outgoingRoutes(tower, tower.team).length;
+    const linkLimit = maxOutgoingLinks(tower);
+    $("detailLinks").textContent = `${linksUsed} / ${linkLimit}`;
+    const xp = tower.level >= MAX_TOWER_LEVEL ? 10 : tower.xp % 10;
+    $("upgradeText").textContent = tower.level >= MAX_TOWER_LEVEL ? "MAX LEVEL" : `${xp} / 10`;
+    $("upgradeBar").style.width = `${tower.level >= MAX_TOWER_LEVEL ? 100 : xp * 10}%`;
+    $("upgradeHint").textContent = tower.level >= MAX_TOWER_LEVEL
+      ? "MAX LEVEL · PASS-THROUGH RELAY · incoming friendly units flow to another connected tower."
+      : tower.level >= 30
+        ? "Level 30+: up to 3 outgoing links. Level 60 unlocks pass-through relaying."
+        : tower.level >= 20
+          ? "Level 20+: up to 2 outgoing links. Level 30 unlocks a third."
+          : "Every 10 generated or received friendly units adds a level. Level 20 unlocks a second link.";
   }
 
   function togglePause() {
@@ -712,6 +804,29 @@
     if (!paused) lastFrame = Date.now();
     saveProgress();
     render();
+  }
+
+  function restartCurrentLevel(requireConfirmation = true) {
+    if (!state || !player || !profile) return;
+    if (requireConfirmation && !window.confirm("Restart this level? The current battle will be replaced, but your profile and campaign score will be kept.")) return;
+    const level = state.level;
+    const score = state.score;
+    state = createNewState(level, score);
+    profile.current_level = level;
+    selectedNodeId = null;
+    inspectedNodeId = null;
+    gameEnded = false;
+    paused = false;
+    $("resultModal").hidden = true;
+    $("boardOverlay").hidden = true;
+    $("pauseButton").innerHTML = "Ⅱ <span>Pause</span>";
+    $("mobilePauseButton").textContent = "Ⅱ Pause";
+    $("boardTip").textContent = "Tap a blue tower, then tap one of its glowing neighbours to link it.";
+    lastFrame = Date.now();
+    updateLevelHeader();
+    render();
+    saveProgress();
+    showToast(`Level ${level} restarted.`);
   }
 
   function goToNextLevel(action) {
@@ -778,15 +893,23 @@
       }
       enterGame(name);
     });
-    $("gameBoard").addEventListener("click", onBoardClick);
+    // Handle the initial pointer press. The SVG is animated/redrawn frequently;
+    // waiting for click (pointer-up) can lose a tower target after its SVG node is
+    // replaced during a touch gesture.
+    $("gameBoard").addEventListener("pointerdown", onBoardClick);
     $("gameBoard").addEventListener("keydown", (event) => {
       if (event.key === "Enter" || event.key === " ") {
         const tower = event.target.closest("[data-node]");
-        if (tower) { event.preventDefault(); tower.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+        if (tower) {
+          event.preventDefault();
+          onBoardClick({ target: tower, composedPath: () => [tower], button: 0 });
+        }
       }
     });
     $("pauseButton").addEventListener("click", togglePause);
     $("mobilePauseButton").addEventListener("click", togglePause);
+    $("restartButton").addEventListener("click", () => restartCurrentLevel(true));
+    $("mobileRestartButton").addEventListener("click", () => restartCurrentLevel(true));
     $("resumeButton").addEventListener("click", togglePause);
     $("switchPlayerButton").addEventListener("click", switchPlayer);
     $("resultButton").addEventListener("click", () => goToNextLevel($("resultButton").dataset.action));

@@ -66,7 +66,7 @@
         <section class="arena-card">
           <div class="arena-topline">
             <div class="arena-status"><span class="live-indicator"></span><span id="arenaStatus">BATTLE IN PROGRESS</span></div>
-            <div class="arena-tools"><span class="phase-label" id="phaseLabel">BALANCED</span><button class="tiny-button" id="pauseButton">Ⅱ <span>Pause</span></button></div>
+            <div class="arena-tools"><span class="phase-label" id="phaseLabel">BALANCED</span><button class="tiny-button restart-button" id="restartButton" type="button" title="Restart this level">↻ <span>Restart</span></button><button class="tiny-button" id="pauseButton" type="button">Ⅱ <span>Pause</span></button></div>
           </div>
           <div class="board-wrap" id="boardWrap">
             <svg id="gameBoard" viewBox="0 0 1000 620" role="img" aria-label="Strategy map showing connected towers">
@@ -84,7 +84,7 @@
               </defs>
               <rect width="1000" height="620" fill="#0a1428"/>
               <rect width="1000" height="620" fill="url(#gridPattern)"/>
-              <ellipse cx="500" cy="310" rx="470" ry="300" fill="url(#boardGlow)"/>
+              <ellipse cx="500" cy="310" rx="470" ry="300" fill="url(#boardGlow)" pointer-events="none"/>
               <g id="mapDecor"></g>
               <g id="edgeLayer"></g>
               <g id="routeLayer"></g>
@@ -98,7 +98,7 @@
           </div>
           <div class="arena-footer">
             <div class="legend"><span><i class="legend-dot blue"></i>You</span><span><i class="legend-dot red"></i>Rival</span><span><i class="legend-dot neutral"></i>Neutral</span></div>
-            <div class="board-tip" id="boardTip">Tap a blue tower, then tap a linked tower to send units.</div>
+            <div class="board-tip" id="boardTip">Tap a blue tower, then tap a glowing neighbour to create a link.</div>
           </div>
         </section>
 
@@ -116,14 +116,14 @@
             <div class="tower-detail" id="towerDetail" hidden>
               <div class="detail-top"><div class="detail-icon" id="detailIcon">⌂</div><div><strong id="detailName">Relay One</strong><span id="detailOwner">BLUE CONTROL</span></div><span class="level-pill" id="detailLevel">LV. 1</span></div>
               <div class="detail-metrics"><div><span>UNITS</span><strong id="detailUnits">16</strong></div><div><span>PRODUCTION</span><strong id="detailRate">1 / sec</strong></div><div><span>LINKS</span><strong id="detailLinks">0</strong></div></div>
-              <div class="upgrade-track"><div class="upgrade-track-head"><span>NEXT UPGRADE</span><b id="upgradeText">0 / 10</b></div><div class="upgrade-bar"><i id="upgradeBar"></i></div><small>Every 10 generated units upgrades the tower and improves its production.</small></div>
+              <div class="upgrade-track"><div class="upgrade-track-head"><span>NEXT UPGRADE</span><b id="upgradeText">0 / 10</b></div><div class="upgrade-bar"><i id="upgradeBar"></i></div><small id="upgradeHint">Every 10 generated or received friendly units adds a level. Level 20 unlocks a second link.</small></div>
             </div>
           </div>
 
           <div class="howto-card">
             <div class="section-heading"><span>COMMAND GUIDE</span><span class="guide-tag">QUICK TIP</span></div>
             <div class="guide-step"><span class="step-number">01</span><p><b>Select</b> a blue tower to begin a connection.</p></div>
-            <div class="guide-step"><span class="step-number">02</span><p><b>Connect</b> to a nearby tower. Units travel automatically.</p></div>
+            <div class="guide-step"><span class="step-number">02</span><p><b>Connect</b> to a glowing neighbour. Units travel automatically.</p></div>
             <div class="guide-step"><span class="step-number">03</span><p><b>Capture</b> it, then expand your network to every tower.</p></div>
           </div>
 
@@ -133,7 +133,7 @@
           </div>
         </aside>
       </div>
-      <div class="mobile-actions"><button class="mobile-pause" id="mobilePauseButton">Ⅱ Pause</button><span>Tap tower → tap neighbour</span></div>
+      <div class="mobile-actions"><button class="mobile-restart" id="mobileRestartButton" type="button">↻ Restart</button><span>Tap tower → tap glowing neighbour</span><button class="mobile-pause" id="mobilePauseButton" type="button">Ⅱ Pause</button></div>
     </section>
 
     <section class="result-modal" id="resultModal" hidden>
