@@ -9,6 +9,8 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const Rules = require('../app/static/game-rules.js');
 
 test('tower level is also its strength and is always capped at 60', () => {
@@ -77,88 +79,188 @@ test('connected level-20 tower dispatches one soldier on BOTH routes without con
 });
 
 
-test('the newest route command is the only active direction for a tower pair', () => {
-  const aToB = { from: 1, to: 2, team: 'blue', nextSendAt: 100 };
-  const cToD = { from: 3, to: 4, team: 'red', nextSendAt: 110 };
-  const bToA = { from: 2, to: 1, team: 'blue', nextSendAt: 120 };
+test('same-team towers keep only the newest direction, while enemy towers may flow both ways', () => {
+  const sameTeamOld = { from: 1, to: 2, team: 'blue', nextSendAt: 100 };
+  const sameTeamNew = { from: 2, to: 1, team: 'blue', nextSendAt: 120 };
+  const blueAttack = { from: 3, to: 4, team: 'blue', nextSendAt: 130 };
+  const redCounterattack = { from: 4, to: 3, team: 'red', nextSendAt: 140 };
 
   assert.deepEqual(
-    Rules.keepLatestRoutePerPair([aToB, cToD, bToA]),
-    [cToD, bToA],
+    Rules.keepLatestRoutePerPair([sameTeamOld, sameTeamNew, blueAttack, redCounterattack]),
+    [sameTeamNew, blueAttack, redCounterattack],
   );
 });
 
-test('reversing a route replaces the old route and preserves unrelated tower pairs', () => {
+test('reversing a same-team route replaces the previous direction and cancels its old flights', () => {
   const oldRoute = { from: 1, to: 2, team: 'blue', nextSendAt: 100 };
   const otherRoute = { from: 2, to: 3, team: 'blue', nextSendAt: 110 };
   const newRoute = { from: 2, to: 1, team: 'blue', nextSendAt: 120 };
   const result = Rules.replaceRouteForPair(
     [oldRoute, otherRoute],
-    [{ from: 1, to: 2, units: 1 }, { from: 2, to: 3, units: 1 }],
+    [
+      { from: 1, to: 2, team: 'blue', units: 1 },
+      { from: 2, to: 3, team: 'blue', units: 1 },
+    ],
     newRoute,
   );
 
   assert.deepEqual(result.routes, [otherRoute, newRoute]);
-  assert.deepEqual(result.flights, [{ from: 2, to: 3, units: 1 }]);
+  assert.deepEqual(result.flights, [{ from: 2, to: 3, team: 'blue', units: 1 }]);
   assert.equal(result.replaced, true);
   assert.equal(result.directionWasReversed, true);
+  assert.equal(result.preservedOpposingTeamRoute, false);
 });
 
-test('reversing a route cancels soldiers still travelling in the old direction only', () => {
+test('enemy towers can keep blue attack and red counterattack routes at the same time', () => {
+  const blueAttack = { from: 1, to: 2, team: 'blue', nextSendAt: 100 };
+  const redCounterattack = { from: 2, to: 1, team: 'red', nextSendAt: 110 };
   const flights = [
-    { from: 1, to: 2, units: 2 }, // Superseded A -> B movement.
-    { from: 2, to: 1, units: 1 }, // Already moving in the new B -> A direction.
-    { from: 2, to: 3, units: 4 }, // Unrelated tower pair.
+    { from: 1, to: 2, team: 'blue', units: 2 },
+    { from: 2, to: 1, team: 'red', units: 3 },
+  ];
+
+  const result = Rules.replaceRouteForPair(
+    [blueAttack],
+    flights,
+    redCounterattack,
+  );
+
+  assert.deepEqual(result.routes, [blueAttack, redCounterattack]);
+  assert.deepEqual(result.flights, flights);
+  assert.equal(result.replaced, false);
+  assert.equal(result.directionWasReversed, false);
+  assert.equal(result.preservedOpposingTeamRoute, true);
+});
+
+test('reversing a same-team route does not cancel an enemy flight travelling the same way', () => {
+  const flights = [
+    { from: 1, to: 2, team: 'blue', units: 2 }, // Superseded blue flow.
+    { from: 1, to: 2, team: 'red', units: 3 },  // Enemy flow; must remain.
+    { from: 2, to: 1, team: 'blue', units: 1 }, // New direction; must remain.
+    { from: 2, to: 3, team: 'blue', units: 4 }, // Unrelated pair.
   ];
 
   assert.deepEqual(
-    Rules.removeReverseDirectionFlights(flights, { from: 2, to: 1 }),
-    [flights[1], flights[2]],
+    Rules.removeReverseDirectionFlights(flights, { from: 2, to: 1, team: 'blue' }),
+    [flights[1], flights[2], flights[3]],
   );
 });
 
-test('level-60 relay bundles its own soldier plus an incoming friendly soldier', () => {
-  const plan = Rules.planDispatch({
-    sourceId: 1,
-    relayPackets: [{ units: 1, visited: [0, 1] }],
-    routes: [{ to: 2, nextSendAt: 100 }],
-    now: 150,
-    intervalMs: 560,
-  });
-  assert.ok(plan);
-  assert.deepEqual(plan.dispatches, [{ routeIndex: 0, units: 2, visited: [1, 0] }]);
-  assert.deepEqual(plan.relayPacketsLeft, []);
+test('active route SVG strokes explicitly use the blue/red team colour', () => {
+  const gameSource = fs.readFileSync(path.join(__dirname, '../app/static/game.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../app/static/styles.css'), 'utf8');
+  assert.match(gameSource, /style="stroke:\$\{routeColor\};stroke-width:5\.8;filter:none"/);
+  assert.match(gameSource, /const routeColor = route\.team === TEAM\.BLUE \? "#4db7ff" : "#ff6e85"/);
+  assert.match(css, /\.route-line\.blue \{ stroke: #4db7ff !important;/);
+  assert.match(css, /\.route-line\.red \{ stroke: #ff6e85 !important;/);
+  assert.match(gameSource, /function routeVisualOffset\(fromId, toId, team\)/);
+  assert.match(gameSource, /const offset = routeVisualOffset\(flight\.from, flight\.to, flight\.team\)/);
+  assert.match(gameSource, /pointer-events:\$\{route\.team === TEAM\.BLUE \? "stroke" : "none"\}/);
 });
 
-test('relay packets do not loop back to a tower already visited', () => {
-  const plan = Rules.planDispatch({
+test('a level-60 tower immediately forwards the arriving group without adding a generated soldier', () => {
+  const plan = Rules.planImmediateRelay({
     sourceId: 1,
-    relayPackets: [{ units: 3, visited: [0, 1] }],
-    routes: [{ to: 0, nextSendAt: 100 }],
-    now: 150,
-    intervalMs: 560,
+    arrivingUnits: 2,
+    visited: [0, 1],
+    routes: [{ to: 2 }],
+    cursor: 0,
   });
-  assert.ok(plan);
-  assert.deepEqual(plan.dispatches, [{ routeIndex: 0, units: 1, visited: [1] }]);
-  assert.deepEqual(plan.relayPacketsLeft, [{ units: 3, visited: [0, 1] }]);
+  assert.deepEqual(plan.dispatches, [{ routeIndex: 0, units: 2, visited: [0, 1] }]);
+  assert.equal(plan.forwardedUnits, 2);
+  assert.equal(plan.droppedUnits, 0);
 });
 
-test('relay packets spread across available routes while own soldiers use every route', () => {
-  const plan = Rules.planDispatch({
-    sourceId: 0,
-    relayPackets: [
-      { units: 2, visited: [8, 0] },
-      { units: 3, visited: [9, 0] },
-    ],
-    routes: [
-      { to: 1, nextSendAt: 0 },
-      { to: 2, nextSendAt: 0 },
-    ],
-    now: 1,
-    intervalMs: 900,
+test('immediate relay splits an incoming group across exits without multiplying soldiers', () => {
+  const plan = Rules.planImmediateRelay({
+    sourceId: 1,
+    arrivingUnits: 5,
+    visited: [0, 1],
+    routes: [{ to: 2 }, { to: 3 }, { to: 4 }],
+    cursor: 0,
   });
-  assert.deepEqual(plan.dispatches.map((item) => item.units), [3, 4]);
-  assert.deepEqual(plan.relayPacketsLeft, []);
+  assert.deepEqual(plan.dispatches.map((item) => item.units), [2, 2, 1]);
+  assert.equal(plan.forwardedUnits, 5);
+  assert.equal(plan.dispatches.reduce((sum, item) => sum + item.units, 0), 5);
+  assert.equal(plan.droppedUnits, 0);
+});
+
+test('level-60 tower drops arrivals immediately when it has no safe outgoing route', () => {
+  const noConnection = Rules.planImmediateRelay({
+    sourceId: 1, arrivingUnits: 4, visited: [0, 1], routes: [], cursor: 0,
+  });
+  const onlyLoopsBack = Rules.planImmediateRelay({
+    sourceId: 1, arrivingUnits: 3, visited: [0, 1], routes: [{ to: 0 }], cursor: 0,
+  });
+  assert.deepEqual(noConnection.dispatches, []);
+  assert.equal(noConnection.droppedUnits, 4);
+  assert.deepEqual(onlyLoopsBack.dispatches, []);
+  assert.equal(onlyLoopsBack.droppedUnits, 3);
+});
+
+test('arrivals from earlier ticks are not accumulated for a route added later', () => {
+  // Nine earlier arrivals have no outgoing route and are discarded at once.
+  const earlierArrivals = Array.from({ length: 9 }, () => Rules.planImmediateRelay({
+    sourceId: 7, arrivingUnits: 1, visited: [7], routes: [], cursor: 0,
+  }));
+  assert.equal(earlierArrivals.reduce((sum, item) => sum + item.droppedUnits, 0), 9);
+
+  // A new arrival after a route is created forwards only its own one soldier.
+  const afterConnection = Rules.planImmediateRelay({
+    sourceId: 7, arrivingUnits: 1, visited: [8, 7], routes: [{ to: 9 }], cursor: 0,
+  });
+  assert.deepEqual(afterConnection.dispatches.map((item) => item.units), [1]);
+  assert.equal(afterConnection.forwardedUnits, 1);
+});
+
+test('nine current-tick incoming soldiers remain nine when spread over three routes', () => {
+  const plan = Rules.planImmediateRelay({
+    sourceId: 7,
+    arrivingUnits: 9,
+    visited: [7],
+    routes: [{ to: 8 }, { to: 9 }, { to: 10 }],
+    cursor: 0,
+  });
+  assert.deepEqual(plan.dispatches.map((item) => item.units), [3, 3, 3]);
+  assert.equal(plan.forwardedUnits, 9);
+  assert.notEqual(plan.forwardedUnits, 276);
+});
+
+
+test('a tower combines its own soldier and same-tick arrivals without carrying counts into later ticks', () => {
+  const firstTick = Rules.addOrMergeSameTickFlight([], {
+    from: 1, to: 2, team: 'blue', units: 1, progress: 0, visited: [1],
+  }, 10);
+  const sameTick = Rules.addOrMergeSameTickFlight(firstTick, {
+    from: 1, to: 2, team: 'blue', units: 2, progress: 0, visited: [0, 1],
+  }, 10);
+  assert.equal(sameTick.length, 1);
+  assert.equal(sameTick[0].units, 3);
+  assert.deepEqual(sameTick[0].visited, [1, 0]);
+
+  const nextTick = Rules.addOrMergeSameTickFlight(sameTick, {
+    from: 1, to: 2, team: 'blue', units: 1, progress: 0, visited: [1],
+  }, 11);
+  assert.equal(nextTick.length, 2);
+  assert.deepEqual(nextTick.map((flight) => flight.units), [3, 1]);
+});
+
+test('v4 saved level-60 backlog flights are reduced while v5 immediate flights are kept', () => {
+  assert.equal(Rules.normalizeSavedFlightUnits(276, 60, 4), 1);
+  assert.equal(Rules.normalizeSavedFlightUnits(5, 59, 4), 5);
+  assert.equal(Rules.normalizeSavedFlightUnits(5, 60, 3), 5);
+  assert.equal(Rules.normalizeSavedFlightUnits(5, 60, 5), 5);
+});
+
+test('every tower renders a visible 1/2/3 outgoing-link capacity badge', () => {
+  const gameSource = fs.readFileSync(path.join(__dirname, '../app/static/game.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '../app/static/styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '../app/static/index.html'), 'utf8');
+  assert.match(gameSource, /const linkCapacity = maxOutgoingLinks\(tower\)/);
+  assert.match(gameSource, /class="tower-link-capacity"/);
+  assert.match(gameSource, /\$\{linkCapacity\}/);
+  assert.match(css, /\.tower-link-capacity text/);
+  assert.match(html, /Max outgoing links/);
 });
 
 test('all outgoing links dispatch together when the source beat arrives', () => {

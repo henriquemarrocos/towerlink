@@ -17,7 +17,7 @@
  * - state.edges: map connections where links are allowed to be created.
  * - state.routes: active one-way links that send soldiers automatically.
  * - state.flights: soldier groups currently travelling between towers.
- * - node.relayPackets: friendly arrivals waiting inside a level-60 relay.
+ * - Level-60 arrivals are forwarded immediately; they are never stored on a tower.
  *
  * The game is intentionally local/single-player. The Python API saves profiles;
  * it does not simulate the battle. For a plain-English tour, see docs/PROJECT_GUIDE.md.
@@ -139,6 +139,7 @@
   let audioEnabled = false;
   let audioContext = null;
   let lastFrame = 0;
+  let simulationTickCounter = 0;
 
   function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
   function fmt(value) { return Math.max(0, Math.floor(value || 0)).toLocaleString(); }
@@ -247,11 +248,11 @@
       const level = Rules.normalizeLevel(startingLevel);
       return {
         id, x, y, team, units: level, name, level, xp: 0,
-        relayPackets: [], dispatchCursor: 0, lastProductionAt: now,
+        dispatchCursor: 0, lastProductionAt: now,
       };
     });
     return {
-      version: 4,
+      version: 5,
       level,
       nodes,
       edges: config.edges.map(([from, to]) => ({ from, to })),
@@ -265,16 +266,15 @@
     };
   }
 
-  function nodesExistInConfig(config, id) { return config.nodes.some(([nodeId]) => nodeId === Number(id)); }
-
   /**
    * Validate and rebuild a saved board before showing it to the player.
    *
    * The function does not blindly trust stored JSON: it checks the campaign
    * level, tower IDs, teams, map edges, route owners, link limits and flight
-   * values. It also migrates old v1-v3 saves, where ``units`` was the visible
-   * strength and ``level`` was a separate XP counter. The current game uses
-   * the old visible strength as the unified level, capped at 60.
+   * values. It also migrates old v1-v4 saves, where ``units`` was the visible
+   * strength and ``level`` could be a separate XP counter. The current game uses
+   * the old visible strength as the unified level, capped at 60. Version 5 also
+   * discards old level-60 relay stockpiles and removes their oversized saved flights.
    *
    * Returns a complete state object, or null if the save cannot be restored.
    */
@@ -291,21 +291,12 @@
       // visible strength, while `level` was a separate XP counter. The new
       // rules intentionally unify them, so restore from the old strength.
       const restoredLevel = Rules.normalizeLevel(old.units ?? old.level);
-      const relayPackets = Array.isArray(old.relayPackets)
-        ? old.relayPackets.slice(0, 100).map((packet) => ({
-            units: clamp(Math.floor(Number(packet.units) || 1), 1, 500),
-            visited: Array.isArray(packet.visited)
-              ? [...new Set(packet.visited.map(Number).filter((visitedId) => nodesExistInConfig(config, visitedId)).concat(id))].slice(0, 20)
-              : [id],
-          }))
-        : [];
       return {
         id, x, y, team: old.team,
         units: restoredLevel,
         name: defaultName,
         level: restoredLevel,
         xp: 0,
-        relayPackets: restoredLevel >= MAX_TOWER_LEVEL ? relayPackets : [],
         dispatchCursor: Math.max(0, Math.floor(Number(old.dispatchCursor) || 0)),
         lastProductionAt: now - clamp(Number(old.prodElapsed) || 0, 0, 3000),
       };
@@ -318,30 +309,35 @@
       && nodes.some((n) => n.id === route.to)
       && config.edges.some(([a, b]) => (a === route.from && b === route.to) || (a === route.to && b === route.from))
       && [TEAM.BLUE, TEAM.RED].includes(route.team)) : [];
-    // Older saves may contain routes in both directions between the same
-    // towers. Keep the newest command so loading a save cannot restore a
-    // two-way soldier flow that the current game rules forbid.
-    const oneWaySavedRoutes = Rules.keepLatestRoutePerPair(savedRoutes);
+    // Older saves may contain duplicate same-team routes. Keep the latest
+    // direction for each sender team, while retaining opposing-team routes on
+    // enemy pairs so attacks and counterattacks can continue simultaneously.
+    const normalizedSavedRoutes = Rules.keepLatestRoutePerPair(savedRoutes);
     const restoredLinkCounts = new Map();
-    const routes = oneWaySavedRoutes.filter((route) => {
+    const routes = normalizedSavedRoutes.filter((route) => {
       const source = nodes.find((node) => node.id === route.from);
       const used = restoredLinkCounts.get(route.from) || 0;
       if (!source || used >= Rules.maxOutgoingLinks(source.level)) return false;
       restoredLinkCounts.set(route.from, used + 1);
       return true;
     });
-    const flights = Array.isArray(saved.flights) ? saved.flights.slice(0, 100).map((flight) => ({
-      from: Number(flight.from), to: Number(flight.to), team: flight.team,
-      units: clamp(Math.floor(Number(flight.units) || 1), 1, 500),
-      progress: clamp(Number(flight.progress) || 0, 0, 0.99),
-      durationMs: clamp(Number(flight.durationMs) || 1000, 600, 2400),
-      visited: Array.isArray(flight.visited)
-        ? flight.visited.slice(0, 20).map(Number).filter((id) => nodes.some((n) => n.id === id))
-        : [Number(flight.from)],
-    })).filter((flight) => nodes.some((n) => n.id === flight.from) && nodes.some((n) => n.id === flight.to) && [TEAM.BLUE, TEAM.RED].includes(flight.team)) : [];
+    const flights = Array.isArray(saved.flights) ? saved.flights.slice(0, 100).map((flight) => {
+      const source = nodes.find((node) => node.id === Number(flight.from));
+      return {
+        from: Number(flight.from), to: Number(flight.to), team: flight.team,
+        // Old v4 saves could contain the entire accumulated relay queue as one
+        // huge flight. Version 5 removes that historic backlog on first load.
+        units: Rules.normalizeSavedFlightUnits(flight.units, source?.level ?? 1, saved.version),
+        progress: clamp(Number(flight.progress) || 0, 0, 0.99),
+        durationMs: clamp(Number(flight.durationMs) || 1000, 600, 2400),
+        visited: Array.isArray(flight.visited)
+          ? flight.visited.slice(0, 20).map(Number).filter((id) => nodes.some((n) => n.id === id))
+          : [Number(flight.from)],
+      };
+    }).filter((flight) => nodes.some((n) => n.id === flight.from) && nodes.some((n) => n.id === flight.to) && [TEAM.BLUE, TEAM.RED].includes(flight.team)) : [];
     const elapsedMs = clamp(Number(saved.elapsedMs) || 0, 0, 24 * 60 * 60 * 1000);
     return {
-      version: 4,
+      version: 5,
       level: saved.level,
       nodes,
       edges: config.edges.map(([from, to]) => ({ from, to })),
@@ -364,14 +360,14 @@
     if (!state || gameEnded) return null;
     const now = Date.now();
     return {
-      version: 4,
+      version: 5,
       level: state.level,
       score: state.score,
       levelStartScore: state.levelStartScore,
       elapsedMs: now - state.startedAt,
       nodes: state.nodes.map((node) => ({
         id: node.id, team: node.team, units: node.level, level: node.level,
-        xp: 0, relayPackets: node.relayPackets || [], dispatchCursor: node.dispatchCursor || 0,
+        xp: 0, dispatchCursor: node.dispatchCursor || 0,
         prodElapsed: now - node.lastProductionAt,
       })),
       routes: state.routes.map((route) => ({
@@ -509,19 +505,11 @@
   function getRoute(from, to, team = TEAM.BLUE) {
     return state?.routes.find((route) => route.from === from && route.to === to && route.team === team);
   }
-  /** Find the active direction, regardless of which endpoint is the source. */
-  function getRouteBetween(from, to) {
-    return state?.routes.find((route) => sameTowerPair(route, from, to));
-  }
 
   /**
-   * Install the newest direction for a tower pair.
-   *
-   * The pair is exclusive: if A -> B is replaced by B -> A, the old route is
-   * removed and any A -> B soldier groups already in flight are cancelled.
-   * This prevents the screen from showing both directions after the player
-   * changes their mind. Sending does not spend tower strength, so cancelling
-   * those old moving groups does not reduce either tower's level.
+   * Install the newest route for this sending team on a tower pair.
+   * Same-team reverse links replace one another. Enemy teams may keep one
+   * route each, allowing blue to attack red while red sends a counterattack.
    */
   function setLatestRoute(newRoute) {
     // Keep the route-pair rule in game-rules.js so it is independently tested.
@@ -530,6 +518,29 @@
     state.flights = replacement.flights;
     return replacement;
   }
+  /**
+   * Return a small team-specific offset when enemies are exchanging attacks.
+   * The route line and its travelling soldier packets use the same offset, so
+   * both directions remain visually separate instead of drawing over each other.
+   */
+  function routeVisualOffset(fromId, toId, team) {
+    const hasEnemyCounterRoute = state?.routes.some((route) =>
+      route.from === toId && route.to === fromId && route.team !== team);
+    const from = nodeById(fromId);
+    const to = nodeById(toId);
+    if (!hasEnemyCounterRoute || !from || !to) return { x: 0, y: 0 };
+
+    // Always calculate the perpendicular from the lower tower ID to the
+    // higher ID, then choose opposite sides for the two travel directions.
+    const lowTower = fromId < toId ? from : to;
+    const highTower = fromId < toId ? to : from;
+    const length = Math.max(1, Math.hypot(highTower.x - lowTower.x, highTower.y - lowTower.y));
+    const normalX = -(highTower.y - lowTower.y) / length;
+    const normalY = (highTower.x - lowTower.x) / length;
+    const side = fromId < toId ? -1 : 1;
+    return { x: normalX * side * 5, y: normalY * side * 5 };
+  }
+
   function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 
   /**
@@ -546,17 +557,20 @@
       playTone(180, 0.08);
       return;
     }
-    const existing = getRouteBetween(from.id, to.id);
-    const isSameDirection = Boolean(existing
-      && existing.from === from.id && existing.to === to.id && existing.team === TEAM.BLUE);
-    if (isSameDirection) {
-      // Tapping the already-active blue direction still toggles that link off.
-      state.routes = state.routes.filter((route) => !sameTowerPair(route, from.id, to.id));
-      showToast(`Link disconnected: ${from.name} → ${to.name}`);
+    // Only an already-active BLUE route in this exact direction is a toggle.
+    // A reverse RED route is a valid enemy counterattack and must not block
+    // this player route or be removed when the player creates/toggles a link.
+    const existingSameDirection = getRoute(from.id, to.id, TEAM.BLUE);
+    if (existingSameDirection) {
+      state.routes = state.routes.filter((route) => !(
+        sameTowerPair(route, from.id, to.id) && route.team === TEAM.BLUE
+      ));
+      showToast(`Blue link disconnected: ${from.name} → ${to.name}`);
       playTone(260, 0.06);
     } else {
-      // Check capacity before replacing an existing opposite route. If this
-      // source has no free slot, keep the previous direction unchanged.
+      // Check the source tower's outgoing-link limit before adding the route.
+      // A same-team reverse route will be replaced by setLatestRoute; an
+      // opponent's reverse route will remain active as a counterattack.
       const activeLinks = outgoingRoutes(from, TEAM.BLUE).length;
       const linkLimit = maxOutgoingLinks(from);
       if (!Rules.canAddLink(from.level, activeLinks)) {
@@ -568,7 +582,9 @@
         from: from.id, to: to.id, team: TEAM.BLUE, nextSendAt: Date.now() + 300,
       });
       if (replacement.directionWasReversed) {
-        showToast(`Direction changed: ${from.name} → ${to.name}. The previous flow was stopped.`);
+        showToast(`Direction changed: ${from.name} → ${to.name}. The previous same-team flow was stopped.`);
+      } else if (replacement.preservedOpposingTeamRoute) {
+        showToast(`Attack route established: ${from.name} → ${to.name}. The enemy counter-route remains active.`);
       } else if (replacement.replaced) {
         showToast(`Link updated: ${from.name} → ${to.name}`);
       } else {
@@ -635,7 +651,7 @@
     } else if (selectedNodeId === clicked.id) {
       selectedNodeId = null;
       inspectedNodeId = clicked.id;
-      $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Tap the pair in reverse order to reverse the flow.";
+      $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Reverse same-team links by tapping the pair in reverse order. Enemy counterattacks can flow both ways.";
     } else if (clicked.team === TEAM.BLUE && !edgeExists(selectedNodeId, clicked.id)) {
       // Tapping a different friendly tower that is not a neighbour changes the
       // source selection instead of leaving the player stuck on the old source.
@@ -651,9 +667,9 @@
       if (source && source.team === TEAM.BLUE) {
         const used = outgoingRoutes(source, TEAM.BLUE).length;
         const limit = maxOutgoingLinks(source);
-        $("boardTip").textContent = `${source.name}: ${used}/${limit} outgoing links used. Tap another glowing neighbour to add a route, or tap the receiving tower then source to reverse a route; tap the source again to deselect.`;
+        $("boardTip").textContent = `${source.name}: ${used}/${limit} outgoing links used. Tap another glowing neighbour to add a route. Reverse a same-team link by selecting the receiving tower then the original source; tap the source again to deselect.`;
       } else {
-        $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Tap the pair in reverse order to reverse the flow.";
+        $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Reverse same-team links by tapping the pair in reverse order. Enemy counterattacks can flow both ways.";
       }
     }
     render();
@@ -681,8 +697,9 @@
       return priorityB - priorityA;
     });
     const target = neighbours[0];
-    // The rival follows the same one-direction-per-pair rule. Its newest
-    // command replaces any existing blue route in the opposite direction.
+    // The rival uses the same team-aware route rule as the player. On a
+    // same-team pair, its newest direction replaces the previous one. Against
+    // a blue tower, a red route can coexist with a blue attack as a counterflow.
     setLatestRoute({ from: source.id, to: target.id, team: TEAM.RED, nextSendAt: now + 350 });
   }
 
@@ -699,7 +716,6 @@
     tower.units = capturedLevel;
     tower.level = capturedLevel;
     tower.xp = 0;
-    tower.relayPackets = [];
     tower.dispatchCursor = 0;
     tower.lastProductionAt = Date.now();
     if (team === TEAM.BLUE) {
@@ -722,50 +738,85 @@
   }
 
   /**
-   * Store friendly soldiers received by a level-60 tower for forwarding.
-   * The visited list records towers this packet has already crossed; the relay
-   * rules use it to avoid sending the same packet around a circular route.
+   * Add a new outgoing flight. If this same tower already sent soldiers along
+   * this same route during the current simulation tick, merge the counts into
+   * one visible group. Flights from earlier ticks are never merged.
    */
-  function queueRelayPacket(tower, incomingFlight, units) {
-    const packetUnits = Math.max(0, Math.floor(Number(units) || 0));
-    if (packetUnits <= 0) return;
-    tower.relayPackets ||= [];
-    const visited = [...new Set([...(incomingFlight.visited || [incomingFlight.from]).map(Number), tower.id])];
-    tower.relayPackets.push({ units: Math.min(500, packetUnits), visited: visited.slice(0, 20) });
+  function addOutgoingFlight(flight, tickId) {
+    state.flights = Rules.addOrMergeSameTickFlight(state.flights, flight, tickId);
   }
 
   /**
-   * Return true when an arriving friendly group has been queued by a level-60
-   * tower. Level 60 stays fixed; received soldiers become relay traffic.
+   * Immediately pass a friendly arrival through a level-60 tower.
+   *
+   * The relay does not keep a stockpile. It considers only this arrival flight,
+   * finds safe outgoing routes, and creates the onward flight immediately. If
+   * no safe exit exists, the soldiers are discarded; they cannot wait on the
+   * tower and later combine into a giant attack. When several exits are open,
+   * the incoming group is split across them without creating extra soldiers.
    */
-  function relayThroughMaxTower(tower, incomingFlight) {
-    if (tower.level < MAX_TOWER_LEVEL || tower.team !== incomingFlight.team) return false;
-    // Level 60 is a hard ceiling. Incoming friendly soldiers are buffered as
-    // flow and do not increase the tower's level beyond 60.
-    queueRelayPacket(tower, incomingFlight, incomingFlight.units);
+  function forwardRelayArrival(tower, incomingFlight, units, tickId) {
+    const packetUnits = Math.max(0, Math.floor(Number(units) || 0));
+    if (packetUnits <= 0) return true;
+
+    const routes = outgoingRoutes(tower, tower.team);
+    const plan = Rules.planImmediateRelay({
+      sourceId: tower.id,
+      arrivingUnits: packetUnits,
+      visited: incomingFlight.visited || [incomingFlight.from],
+      routes: routes.map((route) => ({ to: route.to })),
+      cursor: tower.dispatchCursor || 0,
+    });
+    tower.dispatchCursor = plan.nextCursor;
+
+    // No safe route means the soldiers do not accumulate. They stop here.
+    if (plan.forwardedUnits <= 0) return true;
+
+    for (const dispatch of plan.dispatches) {
+      const route = routes[dispatch.routeIndex];
+      const destination = nodeById(route?.to);
+      if (!route || !destination) continue;
+      const distanceMs = clamp(distance(tower, destination) * 1.9, 700, 1900);
+      addOutgoingFlight({
+        from: tower.id,
+        to: destination.id,
+        team: tower.team,
+        units: dispatch.units,
+        progress: 0,
+        durationMs: distanceMs,
+        visited: dispatch.visited,
+      }, tickId);
+    }
     return true;
   }
 
   /**
    * Apply a travelling soldier group to the destination tower.
-   * Friendly arrivals reinforce the tower or enter its level-60 relay queue.
-   * Enemy arrivals reduce its strength or capture it when the attack is strong
-   * enough. This is where the pure combat rules from game-rules.js are applied.
+   * Friendly arrivals reinforce the tower below level 60. At level 60 (or
+   * when an arrival pushes a tower to 60), overflow is passed through now,
+   * rather than saved for a later dispatch. Enemy arrivals reduce strength or
+   * capture the tower when the attack is strong enough.
    */
-  function resolveFlight(flight) {
+  function resolveFlight(flight, tickId) {
     const target = nodeById(flight.to);
     if (!target) return;
     const arrivingUnits = clamp(Math.floor(Number(flight.units) || 1), 1, 500);
     normalizeTowerLevel(target);
 
     if (target.team === flight.team) {
-      if (relayThroughMaxTower(target, flight)) return;
+      // A tower already at level 60 cannot accept more strength. Forward only
+      // the group that arrived in this flight, on this tick, without buffering.
+      if (target.level >= MAX_TOWER_LEVEL) {
+        forwardRelayArrival(target, flight, arrivingUnits, tickId);
+        return;
+      }
+
       const arrival = Rules.applyFriendlyArrival(target.level, arrivingUnits);
       if (arrival.accepted > 0) setTowerLevel(target, arrival.level, flight.team);
-      // If this arrival takes the tower to level 60, excess troops become
-      // relay traffic immediately rather than pushing it above the hard cap.
+      // If the tower reaches 60 during this arrival, pass only the overflow
+      // from this same flight onward. No excess soldiers are stored on it.
       if (arrival.relayUnits > 0 && target.level >= MAX_TOWER_LEVEL) {
-        queueRelayPacket(target, flight, arrival.relayUnits);
+        forwardRelayArrival(target, flight, arrival.relayUnits, tickId);
       }
       return;
     }
@@ -842,22 +893,23 @@
    * The order matters:
    * 1. Normalize tower levels and remove invalid routes.
    * 2. Grow owned towers that have no incoming or outgoing connection.
-   * 3. Plan each connected source's dispatch as a group, so every route sends
-   *    on the same beat and sending never spends the source tower's level.
-   * 4. Move flights and resolve any arrivals (including level-60 relays).
+   * 3. Move existing flights and resolve arrivals, forwarding level-60 relays
+   *    immediately without storing arrivals on the tower.
+   * 4. Plan each connected source's normal dispatch as a group. Any normal
+   *    soldier and relay soldiers sent on the same route in this tick merge.
    * 5. Let the rival AI make a move when its timer is ready.
    * 6. Redraw the board and check the win/loss condition.
    */
   function tick() {
     if (!state || paused || gameEnded) return;
     const now = Date.now();
+    const tickId = ++simulationTickCounter;
     const dt = clamp(now - lastFrame, 30, 260);
     lastFrame = now;
 
     // Enforce the hard cap and keep the visible strength equal to tower level.
     for (const tower of state.nodes) {
       normalizeTowerLevel(tower);
-      tower.relayPackets ||= [];
     }
 
     // Remove invalid links before growth so a tower grows only when it has no
@@ -886,56 +938,60 @@
       }
     }
 
-    // Each connected tower sends one generated soldier on every route per beat.
-    const sourceGroups = new Map();
-    for (const route of state.routes) {
-      const key = `${route.team}:${route.from}`;
-      if (!sourceGroups.has(key)) sourceGroups.set(key, []);
-      sourceGroups.get(key).push(route);
-    }
-    for (const routes of sourceGroups.values()) {
-      const source = nodeById(routes[0].from);
-      if (!source) continue;
-      const plan = Rules.planDispatch({
-        sourceId: source.id,
-        relayPackets: source.level >= MAX_TOWER_LEVEL ? (source.relayPackets || []) : [],
-        routes: routes.map((route) => ({ to: route.to, nextSendAt: route.nextSendAt })),
-        cursor: source.dispatchCursor || 0,
-        now,
-        intervalMs: sendMs(source),
-      });
-      if (!plan) continue;
-      // Dispatching does not consume level/strength; each active route gets a
-      // generated soldier while the source retains its current level.
-      source.units = source.level;
-      source.relayPackets = source.level >= MAX_TOWER_LEVEL ? plan.relayPacketsLeft : (source.relayPackets || []);
-      source.dispatchCursor = plan.nextCursor;
-      routes.forEach((route) => { route.nextSendAt = plan.nextSendAt; });
-      for (const dispatch of plan.dispatches) {
-        const route = routes[dispatch.routeIndex];
-        const target = nodeById(route?.to);
-        if (!route || !target) continue;
-        const distanceMs = clamp(distance(source, target) * 1.9, 700, 1900);
-        state.flights.push({
-          from: source.id, to: target.id, team: route.team,
-          units: dispatch.units, progress: 0, durationMs: distanceMs,
-          visited: dispatch.visited,
-        });
-      }
-    }
-
-    // Move this tick's flights. resolveFlight may enqueue a new relay flight,
-    // so keep that new queue separate from the flights being advanced now.
+    // Move the flights that were already travelling at the start of this tick.
+    // resolveFlight may create a fresh relay flight at this point. It remains
+    // at progress 0 until the next tick, and normal production below can merge
+    // with it if both use the same route during this same tick.
     const flightsToMove = state.flights;
     state.flights = [];
     const remainingFlights = [];
     for (const flight of flightsToMove) {
       flight.progress += dt / flight.durationMs;
-      if (flight.progress >= 1) resolveFlight(flight);
+      if (flight.progress >= 1) resolveFlight(flight, tickId);
       else remainingFlights.push(flight);
       if (gameEnded) break;
     }
     state.flights = remainingFlights.concat(state.flights);
+
+    // After arrivals have been resolved, each connected tower sends one new
+    // soldier on every route whose dispatch beat is due. Because this happens
+    // after relay arrivals, same-route flights created in this tick can merge.
+    if (!gameEnded) {
+      const sourceGroups = new Map();
+      for (const route of state.routes) {
+        const key = `${route.team}:${route.from}`;
+        if (!sourceGroups.has(key)) sourceGroups.set(key, []);
+        sourceGroups.get(key).push(route);
+      }
+      for (const routes of sourceGroups.values()) {
+        const source = nodeById(routes[0].from);
+        if (!source) continue;
+        const plan = Rules.planDispatch({
+          sourceId: source.id,
+          routes: routes.map((route) => ({ to: route.to, nextSendAt: route.nextSendAt })),
+          cursor: source.dispatchCursor || 0,
+          now,
+          intervalMs: sendMs(source),
+        });
+        if (!plan) continue;
+        // Dispatching does not consume level/strength; each active route gets a
+        // generated soldier while the source retains its current level.
+        source.units = source.level;
+        source.dispatchCursor = plan.nextCursor;
+        routes.forEach((route) => { route.nextSendAt = plan.nextSendAt; });
+        for (const dispatch of plan.dispatches) {
+          const route = routes[dispatch.routeIndex];
+          const target = nodeById(route?.to);
+          if (!route || !target) continue;
+          const distanceMs = clamp(distance(source, target) * 1.9, 700, 1900);
+          addOutgoingFlight({
+            from: source.id, to: target.id, team: route.team,
+            units: dispatch.units, progress: 0, durationMs: distanceMs,
+            visited: dispatch.visited,
+          }, tickId);
+        }
+      }
+    }
 
     if (selectedNodeId !== null && nodeById(selectedNodeId)?.team !== TEAM.BLUE) {
       selectedNodeId = null;
@@ -975,27 +1031,39 @@
     }).join("");
     $("edgeLayer").innerHTML = edgeHtml;
 
-    // Draw from the same exclusive route list used by the simulation. This
-    // extra normalization is a safety net for old/in-memory states: one pair
-    // can never produce two visible arrows in opposite directions.
+    // Keep the exact routes used by the simulation. There may be two routes
+    // on an enemy pair (blue -> red AND red -> blue), but same-team reverse
+    // routes are normalized to the newest direction only.
     state.routes = Rules.keepLatestRoutePerPair(state.routes);
     $("routeLayer").innerHTML = state.routes.map((route) => {
       const a = nodeById(route.from); const b = nodeById(route.to);
       if (!a || !b) return "";
       const cls = route.team === TEAM.BLUE ? "blue" : "red";
+      const routeColor = route.team === TEAM.BLUE ? "#4db7ff" : "#ff6e85";
+      const marker = route.team === TEAM.BLUE ? "arrowBlue" : "arrowRed";
       const key = routeId(route);
+
+      // Offset both enemy directions to opposite sides of the map edge.
+      const offset = routeVisualOffset(route.from, route.to, route.team);
+      const x1 = a.x + offset.x;
+      const y1 = a.y + offset.y;
+      const x2 = b.x + offset.x;
+      const y2 = b.y + offset.y;
       return `<g class="active-route ${cls}" data-active-route="${key}">
-        <line class="route-underlay" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
-        <line class="route-line ${cls}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
-        <line class="route-hit" data-route="${key}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
+        <line class="route-underlay" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>
+        <line class="route-line ${cls}" stroke="${routeColor}" style="stroke:${routeColor};stroke-width:5.8;filter:none" marker-end="url(#${marker})" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>
+        <line class="route-hit" data-route="${key}" style="pointer-events:${route.team === TEAM.BLUE ? "stroke" : "none"}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>
       </g>`;
     }).join("");
 
     $("flightLayer").innerHTML = state.flights.map((flight) => {
       const a = nodeById(flight.from); const b = nodeById(flight.to);
       if (!a || !b) return "";
-      const x = a.x + (b.x - a.x) * flight.progress;
-      const y = a.y + (b.y - a.y) * flight.progress;
+      // Use the same lane as the active route so opposing soldier packets
+      // travel on separate coloured tracks instead of occupying one pixel path.
+      const offset = routeVisualOffset(flight.from, flight.to, flight.team);
+      const x = a.x + (b.x - a.x) * flight.progress + offset.x;
+      const y = a.y + (b.y - a.y) * flight.progress + offset.y;
       const cls = flight.team === TEAM.BLUE ? "blue" : "red";
       const count = Math.max(1, Math.floor(Number(flight.units) || 1));
       const radius = 5.2 + Math.min(4, Math.sqrt(count - 1) * 1.1);
@@ -1009,7 +1077,10 @@
       const isConnectTarget = Boolean(selectedTower && tower.id !== selected && edgeExists(selectedTower.id, tower.id) && (selectedHasSpace || existingLink));
       const radius = 27 + Math.min(tower.level - 1, 7) * 1.4;
       const halo = radius + 17;
-      return `<g class="tower-group ${cls}${isSelected ? " selected" : ""}${isConnectTarget ? " connect-target" : ""}" data-node="${tower.id}" tabindex="0" role="button" aria-label="${tower.name}, level ${tower.level}, ${ownerLabel(tower.team)}">
+      const linkCapacity = maxOutgoingLinks(tower);
+      const capacityBadgeX = tower.x + radius * 0.72;
+      const capacityBadgeY = tower.y - radius * 0.72;
+      return `<g class="tower-group ${cls}${isSelected ? " selected" : ""}${isConnectTarget ? " connect-target" : ""}" data-node="${tower.id}" tabindex="0" role="button" aria-label="${tower.name}, level ${tower.level}, up to ${linkCapacity} outgoing connection${linkCapacity === 1 ? "" : "s"}, ${ownerLabel(tower.team)}">
         <circle class="tower-halo" cx="${tower.x}" cy="${tower.y}" r="${halo}"/>
         <circle class="tower-ring" cx="${tower.x}" cy="${tower.y}" r="${radius + 7}"/>
         <circle class="tower-core" cx="${tower.x}" cy="${tower.y}" r="${radius}"/>
@@ -1018,6 +1089,11 @@
         <text class="tower-name" x="${tower.x}" y="${tower.y + radius + 22}">${tower.name}</text>
         ${tower.team !== TEAM.NEUTRAL ? `<text class="tower-level" x="${tower.x}" y="${tower.y + radius + 34}">LV ${tower.level}</text>` : ""}
         <circle class="tower-hit" data-node="${tower.id}" pointer-events="all" cx="${tower.x}" cy="${tower.y}" r="${halo + 6}"/>
+        <g class="tower-link-capacity" pointer-events="none" aria-hidden="true">
+          <circle cx="${capacityBadgeX}" cy="${capacityBadgeY}" r="12"/>
+          <text x="${capacityBadgeX}" y="${capacityBadgeY + 0.5}">${linkCapacity}</text>
+          <title>${linkCapacity} maximum outgoing connection${linkCapacity === 1 ? "" : "s"}</title>
+        </g>
       </g>`;
     }).join("");
 
@@ -1071,9 +1147,8 @@
     $("detailLinks").textContent = `${linksUsed} / ${linkLimit}`;
     $("upgradeText").textContent = tower.level >= MAX_TOWER_LEVEL ? "MAX LEVEL" : `${tower.level} / ${MAX_TOWER_LEVEL}`;
     $("upgradeBar").style.width = `${(tower.level / MAX_TOWER_LEVEL) * 100}%`;
-    const relayCount = (tower.relayPackets || []).reduce((sum, packet) => sum + (packet.units || 1), 0);
     $("upgradeHint").textContent = tower.level >= MAX_TOWER_LEVEL
-      ? `MAX LEVEL · RELAY · each route gets its own soldier plus incoming friendly soldiers. Buffered: ${relayCount}.`
+      ? "MAX LEVEL · RELAY · creates its own soldiers and immediately forwards incoming friendly soldiers when a safe outgoing route exists. Incoming soldiers are never stored."
       : linked
         ? "Connected towers hold their level. Outgoing links send one soldier per route each tick; friendly arrivals raise the level."
         : "Unconnected towers gain one level each growth tick. Level 20 unlocks a second link; level 30 unlocks a third.";
@@ -1111,7 +1186,7 @@
     $("boardOverlay").hidden = true;
     $("pauseButton").innerHTML = "Ⅱ <span>Pause</span>";
     $("mobilePauseButton").textContent = "Ⅱ Pause";
-    $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Tap the pair in reverse order to reverse the flow.";
+    $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Reverse same-team links by tapping the pair in reverse order. Enemy counterattacks can flow both ways.";
     lastFrame = Date.now();
     updateLevelHeader();
     render();

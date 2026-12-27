@@ -96,10 +96,10 @@ h1, h2, h3, p { margin-top: 0; }
 #gameBoard { display: block; width: 100%; height: auto; aspect-ratio: 1000 / 620; touch-action: manipulation; }
 .edge-line { stroke: #59718f; stroke-width: 2; stroke-dasharray: 5 9; opacity: .42; }
 .active-route { pointer-events: none; }
-.route-underlay { fill: none; stroke: #07101f; stroke-width: 10; stroke-linecap: round; opacity: .98; }
-.route-line { fill: none; stroke-width: 5.2; stroke-linecap: round; opacity: 1; filter: url(#softGlow); vector-effect: non-scaling-stroke; }
-.route-line.blue { stroke: #4db7ff; marker-end: url(#arrowBlue); }
-.route-line.red { stroke: #ff6e85; marker-end: url(#arrowRed); }
+.route-underlay { fill: none; stroke: #14243b; stroke-width: 9.5; stroke-linecap: round; opacity: 1; }
+.route-line { fill: none; stroke-width: 5.8; stroke-linecap: round; opacity: 1; filter: none; vector-effect: non-scaling-stroke; }
+.route-line.blue { stroke: #4db7ff !important; marker-end: url(#arrowBlue); }
+.route-line.red { stroke: #ff6e85 !important; marker-end: url(#arrowRed); }
 .route-hit { fill: none; stroke: transparent; stroke-width: 19; cursor: pointer; pointer-events: stroke; }
 .tower-group { cursor: pointer; outline: none; }
 .tower-group .tower-halo { opacity: .14; }
@@ -119,6 +119,13 @@ h1, h2, h3, p { margin-top: 0; }
 .tower-number { fill: #f5fbff; font-family: "Space Grotesk"; font-weight: 700; font-size: 18px; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .tower-name { fill: #a5b7d1; font-family: "DM Sans"; font-size: 12px; font-weight: 700; text-anchor: middle; letter-spacing: .02em; pointer-events: none; }
 .tower-level { fill: #86a0c4; font-family: "DM Sans"; font-size: 9px; text-anchor: middle; pointer-events: none; }
+/* Small 1/2/3 marker: the tower's maximum number of outgoing links. */
+.tower-link-capacity { pointer-events: none; }
+.tower-link-capacity circle { fill: #071629; stroke: #d5e8ff; stroke-width: 1.4; filter: drop-shadow(0 2px 3px rgba(0,0,0,.5)); }
+.tower-link-capacity text { fill: #ffffff; font-family: "Space Grotesk", sans-serif; font-size: 13px; font-weight: 800; text-anchor: middle; dominant-baseline: central; }
+.tower-group.blue .tower-link-capacity circle { fill: #0b2b49; stroke: #62c5ff; }
+.tower-group.red .tower-link-capacity circle { fill: #401d30; stroke: #ff8398; }
+.tower-group.neutral .tower-link-capacity circle { fill: #202e45; stroke: #bac8dd; }
 .tower-group.selected .tower-name { fill: #e3f4ff; }
 .tower-group.connect-target .tower-halo { opacity: .34; }
 .tower-group.connect-target .tower-ring { stroke-width: 2.8; opacity: .95; stroke-dasharray: 3 4; }
@@ -143,6 +150,7 @@ h1, h2, h3, p { margin-top: 0; }
 .legend-dot.blue { background: var(--blue); box-shadow: 0 0 7px rgba(82,185,255,.5); }
 .legend-dot.red { background: var(--red); }
 .legend-dot.neutral { background: #91a3bd; }
+.legend-capacity i { width: 24px; height: 18px; display: inline-grid; place-items: center; border-radius: 6px; color: #eff8ff; background: #1a3857; border: 1px solid rgba(111,196,255,.55); font-size: 8px; font-style: normal; font-weight: 900; }
 .board-tip { color: #7286a5; text-align: right; font-size: 9px; }
 .side-panel { display: flex; flex-direction: column; gap: 12px; }
 .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }

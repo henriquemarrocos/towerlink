@@ -1,8 +1,8 @@
 # Towerlink — browser strategy game
 
-**Updated build:** one-direction-per-pair route fix (v4.1.0 static assets).
+**Updated build:** tower link-capacity badges, immediate level-60 relays with no soldier stockpile, and team-aware coloured routes (v4.3.0 static assets).
 
-Towerlink is a small, mobile-friendly strategy game that runs in a web browser. The player connects towers, sends soldiers along one-way routes, captures neutral and rival towers, and works through a six-sector campaign.
+Towerlink is a small, mobile-friendly strategy game that runs in a web browser. The player connects towers, sends soldiers along directional routes, captures neutral and rival towers, and works through a six-sector campaign.
 
 This project is intended to be understandable and maintainable by someone who is not a professional developer. The Python backend (`app/main.py`) contains detailed explanations, and the `docs/` folder includes plain-English guides to the code and rules.
 
@@ -36,7 +36,7 @@ The most useful guides are:
 
 1. [Project guide — where everything lives](docs/PROJECT_GUIDE.md)
 2. [Understanding `main.py` — detailed beginner walkthrough](docs/MAIN_PY_GUIDE.md)
-3. [Game rules — tower growth, connections, sending and level-60 relays](docs/GAME_RULES.md)
+3. [Game rules — tower growth, 1/2/3 link badges, connections and immediate level-60 relays](docs/GAME_RULES.md)
 4. [API reference — server URLs and examples](docs/API_REFERENCE.md)
 
 The file `app/main.py` also contains extensive inline comments and Python docstrings. In particular, the comments explain what each group of functions does, what the database columns mean, how saves are handled, and what each API endpoint is for.
@@ -60,11 +60,11 @@ The file `app/main.py` also contains extensive inline comments and Python docstr
 | Connected tower | Does not passively grow; friendly arrivals can increase its level. |
 | Outgoing links | 1 below level 20, 2 from level 20, 3 from level 30. |
 | Dispatch | One generated soldier per active outgoing route on the same dispatch beat. |
-| Route direction | Only one direction can be active between two towers. A newer reverse connection replaces the old direction. |
-| Level-60 tower | Stops growing, creates its own outgoing soldiers and forwards friendly soldiers it receives. |
+| Route direction | Same-team pairs allow one direction only (newest wins). Enemy pairs allow both teams to send attacks and counterattacks simultaneously. |
+| Level-60 tower | Stops growing, creates its own outgoing soldiers and immediately forwards each friendly arrival through safe outgoing routes. Incoming soldiers are never stored; if no safe exit exists, they are discarded. |
 | Enemy attack | Reduces the tower's strength or captures it if the attack is strong enough. |
 
-For the complete explanation, including examples of relay packets, one-way routes and route replacement, see [GAME_RULES.md](docs/GAME_RULES.md).
+For the complete explanation, including the tower capacity badges, immediate level-60 forwarding, same-team route replacement and enemy counterattacks, see [GAME_RULES.md](docs/GAME_RULES.md).
 
 ## Project folder map
 
@@ -123,7 +123,7 @@ The tests use Node.js and its built-in test runner. From the project folder:
 node --test tests/game-rules.test.cjs
 ```
 
-They check the level-60 cap, idle tower growth, friendly reinforcements, enemy attacks, link limits, simultaneous dispatch, level-60 relay behaviour, prevention of circular relay traffic, latest-direction-wins route replacement and cancellation of old-direction flights.
+The current suite contains 21 checks for the level-60 cap, tower growth, reinforcements, enemy attacks, link limits and visible capacity badges, simultaneous dispatch, immediate relay forwarding, no relay stockpiling or multiplication, same-tick relay merging, old-save cleanup, same-team route replacement, enemy counterattacks, team-specific flight cancellation and blue/red route styling.
 
 ## Important limitations
 

@@ -1,6 +1,6 @@
 # Towerlink gameplay rules
 
-This file describes the game rules currently implemented by the code. The pure calculations live in `app/static/game-rules.js`; the live browser simulation applies them in `app/static/game.js`.
+This file describes the rules implemented in the current game. The pure calculations live in `app/static/game-rules.js`; the live browser simulation applies them in `app/static/game.js`.
 
 ## Tower level is tower strength
 
@@ -12,6 +12,18 @@ A tower has one strength value, displayed as its level. There is no separate poo
 - The compatibility field named `units` mirrors `level`; it does not represent a separate reserve.
 - The old XP field is no longer used and remains zero for compatibility with older saves.
 
+## The small number on each tower: outgoing-link capacity
+
+Every tower has a small circular number badge near its upper-right edge. The number tells you how many different outgoing connections that tower can have at its current level. The badge appears on blue, red and neutral towers.
+
+| Number in badge | Tower level | Maximum outgoing connections |
+|---:|---:|---:|
+| **1** | 1–19 | 1 tower |
+| **2** | 20–29 | 2 different towers |
+| **3** | 30–60 | 3 different towers |
+
+The number is the maximum number of routes the tower can send soldiers through. It is not the number of routes currently in use. The selected-tower information panel shows the number currently used as `used / maximum`.
+
 ## Passive growth
 
 An owned tower with no incoming or outgoing active routes is unconnected. It gains one level each growth interval until it reaches 60.
@@ -22,17 +34,16 @@ A connected tower can therefore stay at the same level while sending. It only gr
 
 ## Outgoing link limits
 
-| Tower level | Maximum outgoing routes |
-|---|---:|
-| 1–19 | 1 |
-| 20–29 | 2 |
-| 30–60 | 3 |
-
 These are outgoing routes, not total routes. A tower may also have incoming routes from other towers.
 
 A route is directional. Connecting A to B means A sends to B; it does not automatically create a route from B back to A. The map edge only says that the two towers are neighbours and may be connected.
 
-**Only one direction can be active between a pair of towers.** For example, if A is currently sending to B and the player then selects B followed by A, the command changes the route to B → A. The old A → B route is removed. Soldiers that were still travelling A → B are cancelled when the direction changes, so the board never shows simultaneous flows in both directions. The newest route command wins. The rival AI follows the same rule, and older saved games are cleaned up when they are loaded.
+The direction rule depends on who owns the two towers:
+
+- **Same-team pair (blue-to-blue or red-to-red):** only one direction is active. If A sends to B and a new command connects B to A, the new direction replaces the old one. Any soldiers still travelling along the superseded same-team route are cancelled. The newest direction wins.
+- **Enemy pair (blue-to-red):** both directions may be active at once. Blue can send A → B while red sends B → A as a counterattack. These routes and their soldiers do not cancel one another because they belong to different teams.
+
+The same rule is applied to the player and rival AI. When an older saved game is loaded, duplicate directions from the same sending team are reduced to that team's newest direction, while a blue attack and red counterattack are preserved together.
 
 ## Sending soldiers
 
@@ -52,22 +63,35 @@ A friendly soldier group arriving at a tower increases the tower's level by the 
 
 Example: a level-18 tower receiving a group of 3 becomes level 21.
 
-If the tower reaches level 60 and some soldiers would overflow the cap, the overflow becomes relay traffic instead of increasing the level past 60.
+If an arrival raises a tower from below 60 to level 60 and includes extra soldiers beyond the cap, only those extra soldiers pass through the new level-60 relay. The part needed to reach level 60 becomes the tower's strength.
 
-## Level-60 relay towers
+## Level-60 relay towers — immediate pass-through, no stockpile
 
 A level-60 tower:
 
 - stays at level 60 permanently;
-- continues to generate one of its own soldiers for each outgoing route on a dispatch beat;
-- queues friendly soldiers it receives;
-- adds queued friendly soldiers to outgoing flights as extra soldiers;
-- spreads queued traffic over eligible routes; and
-- avoids sending a packet to a tower that packet has already visited.
+- continues to generate one of its own soldiers for each outgoing route on its normal dispatch beat;
+- immediately forwards each friendly group that arrives, using only the soldiers in that arriving group;
+- splits an arriving group across safe outgoing routes when it has more than one exit, without creating or duplicating soldiers;
+- never saves incoming soldiers in a tower-side queue; and
+- does not forward a group back to a tower that appears earlier in that group's visited path.
 
-Example: if one level-60 tower has one outgoing route, it generates its own soldier and can add one queued incoming soldier to the same flight. The destination receives a group of two. With multiple routes, newly generated soldiers still go to every route, while relay traffic is assigned to an eligible route.
+The tower's own production and relay traffic are separate. Its regular dispatch creates one new soldier per outgoing route on its own timer. Incoming friendly soldiers are forwarded immediately when they arrive; they do not wait for the next production timer. If its own generated soldier and an incoming group leave through the same route during the same simulation tick, the game combines them into one visible flight. That combination lasts only for that tick; it is not a saved stockpile.
 
-If there is no safe outgoing route for a relay packet, it stays queued until a safe route becomes available.
+**If there is no safe outgoing route, the arriving soldiers stop there and are discarded. They are not stored for later.** If you connect the tower to a new destination afterward, only soldiers arriving after that connection exists can pass through. Old arrivals cannot build up into a giant attack.
+
+### Example: nine towers feeding one level-60 forward base
+
+Suppose nine friendly towers send soldiers toward a level-60 forward base:
+
+- If the forward base has a safe outgoing route when a group arrives, that group is immediately sent onward.
+- If it has no safe outgoing route, that arriving group is discarded.
+- If you connect the forward base to the rival HQ later, it does not release soldiers received earlier.
+- If nine soldiers arrive in one incoming group while the outgoing route is active, exactly nine are forwarded—not 18, 81 or 276.
+- If the tower also generates its own soldier on that same route during that exact tick, the visible flight contains ten soldiers.
+- If an incoming group is split across two or three safe exits, the numbers across all exits still add up to the original incoming count.
+
+This rule prevents a forward base from accumulating soldiers for a long time and releasing them all in one oversized attack. It also prevents relay loops from multiplying soldiers. A saved v4 game is migrated when first opened: old relay queues are discarded and an already-saved oversized flight from a level-60 tower is reduced to its single normal generated soldier.
 
 ## Enemy attacks and capture
 
@@ -84,8 +108,8 @@ When ownership changes, routes that were sent by the former owner are removed if
 
 ## Timing note
 
-The simulation checks for changes approximately every 100 milliseconds. Production and dispatch use their own per-tower timers, so a visible action does not necessarily happen on every 100 ms simulation frame.
+The simulation checks for changes approximately every 100 milliseconds. Production and dispatch use their own per-tower timers, so a visible action does not necessarily happen on every 100 ms simulation frame. Level-60 relay forwarding is triggered by the arrival itself, not by the tower's normal production timer.
 
 ## Route appearance
 
-Every active route is drawn as a solid, thick team-coloured line with an arrow. Dashed lines are only possible map connections; they are not active soldier routes. The route highlight and soldier dispatch both read from the same active route list. If an active route exists, its solid line should remain visible while the route is active. The static asset version in `index.html` is increased whenever these visuals change so the browser does not keep using an older cached copy.
+Every active route is drawn as a solid, thick team-coloured line with an arrow: blue for blue routes and red for red routes. Dashed lines are only possible map connections; they are not active soldier routes. On an enemy pair with traffic in both directions, the two coloured lines and their travelling soldier packets use slightly offset lanes so both directions are visible. The route highlight and soldier dispatch both read from the same active route list. SVG route strokes set their team colour directly and do not depend on the optional glow filter. The static asset version in `index.html` is increased whenever these visuals change so the browser does not keep using an older cached copy.

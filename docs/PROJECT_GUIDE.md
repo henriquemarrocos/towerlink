@@ -30,7 +30,7 @@ Towerlink/
 │
 ├── docs/
 │   ├── MAIN_PY_GUIDE.md        Detailed beginner's guide to main.py
-│   ├── GAME_RULES.md           Tower growth, links, combat and relay rules
+│   ├── GAME_RULES.md           Tower growth, link badges, combat and relay rules
 │   ├── API_REFERENCE.md        Server URLs and example requests
 │   └── PROJECT_GUIDE.md        This overview
 │
@@ -43,7 +43,7 @@ Towerlink/
 
 ## Which file should I edit?
 
-- A tower rule is wrong: start with `app/static/game-rules.js` and its tests.
+- A tower rule is wrong: start with `app/static/game-rules.js` and its tests. The small number badge is drawn by `game.js` and styled by `styles.css`.
 - A rule seems correct but behaves incorrectly in a match: inspect the simulation in `app/static/game.js`, especially `tick()`, `resolveFlight()` and `connectTowers()`.
 - A player profile or save is not working: start with `app/main.py` and `docs/MAIN_PY_GUIDE.md`.
 - A button or label is missing: `app/static/index.html` defines the page structure; `game.js` wires up its behaviour.
@@ -57,9 +57,10 @@ Towerlink/
 | Tower | A point on the map owned by blue, red or nobody (neutral). |
 | Level / strength | The same value. Sending soldiers does not reduce it. Maximum is 60. |
 | Edge | A possible map connection between two neighbouring towers. |
-| Route / link | An active one-way connection from a source tower to a destination tower. Only one direction can exist between the same pair; the newest command replaces the previous direction. |
+| Route / link | An active one-way connection from a source tower to a destination tower. Same-team pairs allow one direction (newest command wins); enemy pairs can carry both teams in opposite directions. |
 | Flight | A group of soldiers currently travelling along a route. |
-| Relay packet | Friendly soldiers waiting inside a level-60 tower to be forwarded. |
+| Link-capacity badge | The small 1, 2 or 3 marker showing how many outgoing routes a tower may have. |
+| Level-60 relay | A tower that immediately forwards friendly soldiers arriving on the current tick. It never stores them for later. |
 | Tick | One small step of the simulation. The browser calls the simulation roughly ten times per second. |
 | Dispatch beat | The timed moment when a connected tower sends one newly generated soldier on each of its outgoing routes. |
 

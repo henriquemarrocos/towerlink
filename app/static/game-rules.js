@@ -12,11 +12,13 @@
  * Core rules live here rather than being duplicated across the interface:
  * - Tower strength is its level and is clamped between 1 and 60.
  * - An unconnected owned tower can grow; a connected tower does not passively grow.
- * - Friendly arrivals increase level up to 60; overflow becomes relay traffic.
+ * - Friendly arrivals increase level up to 60; overflow passes through immediately.
  * - Enemy arrivals reduce level or capture the tower.
  * - Levels 20 and 30 unlock the second and third outgoing links.
  * - Dispatch creates one new soldier for every active route without reducing
- *   the source tower's level. Level-60 relay packets are added to those flights.
+ *   the source tower's level. Level-60 arrivals are forwarded immediately.
+ * - Same-team pairs keep only their newest route direction; enemy pairs can
+ *   keep one route per team so attacks and counterattacks can flow together.
  */
 (function attachTowerlinkRules(root, factory) {
   const rules = factory();
@@ -91,60 +93,79 @@
   }
 
   /**
-   * Keep only the most recently created route between each pair of towers.
+   * Keep the newest route direction for each pair AND sending team.
    *
-   * A map edge is undirected, but an active route is one-way. For example,
-   * [A -> B, B -> A] means the player changed the direction; only B -> A
-   * should remain. Route arrays are stored in creation order, so the later
-   * entry wins. The returned routes keep the order of their winning entries.
-   * Invalid/self routes are ignored here; the game also validates ownership
-   * and map adjacency before accepting routes.
+   * The sending team's identity is stored on every route. This creates the
+   * distinction the game needs:
+   *
+   * - Same-team pair: both possible directions have the same team value, so
+   *   the newest route wins and the old opposite direction is removed.
+   * - Enemy pair: A -> B is sent by one team and B -> A by the other team.
+   *   Those two routes have different team values and are both allowed.
+   *
+   * Route arrays are stored in creation order. The latest entry for a given
+   * unordered tower pair and sending team wins. Invalid/self routes are
+   * ignored; the live game separately validates ownership and map adjacency.
    */
   function keepLatestRoutePerPair(routes) {
     if (!Array.isArray(routes)) return [];
-    const latestByPair = new Map();
+    const latestByPairAndTeam = new Map();
     routes.forEach((route, index) => {
       const from = Number(route?.from);
       const to = Number(route?.to);
       if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return;
       const pairKey = from < to ? `${from}:${to}` : `${to}:${from}`;
-      latestByPair.set(pairKey, { route, index });
+      const teamKey = String(route?.team || "unknown");
+      latestByPairAndTeam.set(`${pairKey}:${teamKey}`, { route, index });
     });
-    return [...latestByPair.values()]
+    return [...latestByPairAndTeam.values()]
       .sort((a, b) => a.index - b.index)
       .map(({ route }) => route);
   }
 
   /**
-   * Cancel soldier groups travelling along the direction being replaced.
-   * When a new route is B -> A, an existing A -> B flight is removed. Flights
-   * going B -> A or travelling on other tower pairs are left untouched.
+   * Cancel flights travelling in a same-team direction that has been replaced.
+   * The team check is important: when blue attacks red, red must still be able
+   * to send its own soldiers back toward blue at the same time.
    */
   function removeReverseDirectionFlights(flights, newRoute) {
     if (!Array.isArray(flights)) return [];
     const from = Number(newRoute?.from);
     const to = Number(newRoute?.to);
-    return flights.filter((flight) =>
-      !(Number(flight?.from) === to && Number(flight?.to) === from));
+    const team = String(newRoute?.team || "");
+    return flights.filter((flight) => !(
+      Number(flight?.from) === to
+      && Number(flight?.to) === from
+      && String(flight?.team || "") === team
+    ));
   }
 
   /**
-   * Replace the active direction for one tower pair and clean up old flights.
-   * This is the full rule used by the player and rival AI when making a new
-   * connection. Other tower pairs keep their current routes and flights.
+   * Install the latest route for one sender team on a tower pair.
+   *
+   * A same-team reversal replaces the previous route and cancels its in-flight
+   * soldiers. An enemy pair may have both A -> B and B -> A at once because
+   * those routes belong to different sending teams. Routes on other pairs are
+   * never changed.
    */
   function replaceRouteForPair(routes, flights, newRoute) {
     const from = Number(newRoute?.from);
     const to = Number(newRoute?.to);
+    const team = String(newRoute?.team || "");
     const currentRoutes = Array.isArray(routes) ? routes : [];
+    // Only routes created by this same sending team participate in the
+    // replacement rule. The opponent's reverse route is deliberately kept.
     const previousRoutes = currentRoutes.filter((route) =>
-      (Number(route?.from) === from && Number(route?.to) === to)
-      || (Number(route?.from) === to && Number(route?.to) === from));
+      ((Number(route?.from) === from && Number(route?.to) === to)
+        || (Number(route?.from) === to && Number(route?.to) === from))
+      && String(route?.team || "") === team);
     const directionWasReversed = previousRoutes.some((route) =>
       Number(route.from) === to && Number(route.to) === from);
-    const nextRoutes = currentRoutes.filter((route) =>
-      !((Number(route?.from) === from && Number(route?.to) === to)
-        || (Number(route?.from) === to && Number(route?.to) === from)));
+    const nextRoutes = currentRoutes.filter((route) => !(
+      ((Number(route?.from) === from && Number(route?.to) === to)
+        || (Number(route?.from) === to && Number(route?.to) === from))
+      && String(route?.team || "") === team
+    ));
     nextRoutes.push(newRoute);
     return {
       routes: nextRoutes,
@@ -153,82 +174,169 @@
         : (Array.isArray(flights) ? flights : []),
       replaced: previousRoutes.length > 0,
       directionWasReversed,
+      preservedOpposingTeamRoute: currentRoutes.some((route) =>
+        ((Number(route?.from) === from && Number(route?.to) === to)
+          || (Number(route?.from) === to && Number(route?.to) === from))
+        && String(route?.team || "") !== team),
     };
   }
 
   /*
-   * Every connected tower creates one outgoing soldier for EACH active route
-   * on a dispatch beat. These are generated troops, not removed from tower
-   * level/strength. At level 60, queued friendly arrivals are bundled into an
-   * outgoing flight as well. Each relay packet avoids destinations already
-   * present in its path so packets cannot circulate forever.
+   * Every connected tower creates one new soldier for EACH active route on a
+   * normal dispatch beat. These are generated troops; they do not reduce the
+   * tower's level. Level-60 incoming soldiers use planImmediateRelay() below
+   * and are never stored for a later beat.
    */
   /**
-   * Plan one dispatch beat for a connected tower.
+   * Plan a normal production beat for one connected tower.
    *
-   * The returned object describes flights to create; it does not edit the
-   * source tower or consume its level. Each active route receives one newly
-   * generated soldier. Relay packets are then added to an eligible route,
-   * spreading packets across routes and excluding destinations already visited.
-   * If a packet has no safe route, it is returned in relayPacketsLeft to wait
-   * for a later connection. ``nextSendAt`` is shared by all routes so a tower
-   * with two or three links dispatches those links on the same beat.
+   * Each active route receives one generated soldier at the same time. This
+   * function does not consume the source tower's level or store incoming
+   * soldiers. The same next-send time is applied to every route so a tower
+   * with two or three links dispatches them together.
    */
-  function planDispatch({ sourceId, relayPackets = [], routes = [], cursor = 0, now = 0, intervalMs = 1000 }) {
+  function planDispatch({ sourceId, routes = [], cursor = 0, now = 0, intervalMs = 1000 }) {
     if (!Array.isArray(routes) || routes.length === 0) return null;
     if (!routes.some((route) => Number(route.nextSendAt) <= now)) return null;
 
     const start = ((Math.floor(Number(cursor) || 0) % routes.length) + routes.length) % routes.length;
     const orderedIndexes = routes.map((_, index) => (start + index) % routes.length);
-    const dispatchByIndex = new Map();
-
-    // One newly generated soldier per outgoing route, on the same beat.
-    for (const index of orderedIndexes) {
-      dispatchByIndex.set(index, {
-        routeIndex: index,
-        units: 1,
-        visited: new Set([Number(sourceId)]),
-      });
-    }
-
-    const packetsLeft = [];
-    for (const rawPacket of Array.isArray(relayPackets) ? relayPackets : []) {
-      const packetUnits = Math.max(1, Math.floor(Number(rawPacket?.units) || 1));
-      const visited = [...new Set([
-        ...(Array.isArray(rawPacket?.visited) ? rawPacket.visited.map(Number) : []),
-        Number(sourceId),
-      ])];
-      const candidates = orderedIndexes
-        .filter((index) => !visited.includes(Number(routes[index].to)))
-        .sort((a, b) => {
-          const loadA = dispatchByIndex.get(a).units;
-          const loadB = dispatchByIndex.get(b).units;
-          return loadA - loadB || orderedIndexes.indexOf(a) - orderedIndexes.indexOf(b);
-        });
-
-      if (!candidates.length) {
-        packetsLeft.push({ units: packetUnits, visited });
-        continue;
-      }
-
-      const selected = dispatchByIndex.get(candidates[0]);
-      selected.units += packetUnits;
-      for (const id of visited) selected.visited.add(id);
-    }
-
-    const nextSendAt = now + Math.max(100, Number(intervalMs) || 1000);
-    const dispatches = [...dispatchByIndex.values()].map((dispatch) => ({
-      routeIndex: dispatch.routeIndex,
-      units: dispatch.units,
-      visited: [...dispatch.visited],
+    const dispatches = orderedIndexes.map((routeIndex) => ({
+      routeIndex,
+      units: 1,
+      visited: [Number(sourceId)],
     }));
 
     return {
       dispatches,
-      relayPacketsLeft: packetsLeft,
-      nextSendAt,
+      nextSendAt: now + Math.max(100, Number(intervalMs) || 1000),
       nextCursor: (start + 1) % routes.length,
     };
+  }
+
+  /**
+   * Plan an immediate pass-through for soldiers arriving at a level-60 tower.
+   *
+   * This helper is deliberately stateless: it accepts only the soldiers that
+   * arrived in the current simulation tick. It has no queue or saved balance,
+   * so soldiers that arrive while there is no safe outgoing route are dropped
+   * rather than being accumulated and released later in a huge batch.
+   *
+   * If there are multiple eligible outgoing routes, the incoming soldiers are
+   * distributed as evenly as possible across them. The total number sent is
+   * always exactly the number received (never multiplied). A route is eligible
+   * only when its destination is not already in the packet's visited path.
+   */
+  function planImmediateRelay({ sourceId, arrivingUnits, visited = [], routes = [], cursor = 0 }) {
+    const incoming = clamp(Math.floor(Number(arrivingUnits) || 0), 0, 500);
+    const baseVisited = [...new Set([
+      ...(Array.isArray(visited) ? visited.map(Number).filter(Number.isInteger) : []),
+      Number(sourceId),
+    ])];
+    const emptyResult = {
+      dispatches: [],
+      forwardedUnits: 0,
+      droppedUnits: incoming,
+      nextCursor: Math.max(0, Math.floor(Number(cursor) || 0)),
+    };
+    if (incoming <= 0 || !Array.isArray(routes) || routes.length === 0) return emptyResult;
+
+    const routeCount = routes.length;
+    const start = ((Math.floor(Number(cursor) || 0) % routeCount) + routeCount) % routeCount;
+    const eligibleIndexes = routes
+      .map((route, index) => ({ route, index }))
+      .filter(({ route }) => {
+        const destination = Number(route?.to);
+        return Number.isInteger(destination)
+          && destination !== Number(sourceId)
+          && !baseVisited.includes(destination);
+      })
+      .map(({ index }) => index)
+      .sort((a, b) => ((a - start + routeCount) % routeCount) - ((b - start + routeCount) % routeCount));
+
+    if (eligibleIndexes.length === 0) return emptyResult;
+
+    // Allocate every incoming soldier once. Round-robin distribution prevents
+    // one route from receiving the entire batch when several exits are open.
+    const allocations = new Map();
+    for (let soldier = 0; soldier < incoming; soldier += 1) {
+      const routeIndex = eligibleIndexes[soldier % eligibleIndexes.length];
+      allocations.set(routeIndex, (allocations.get(routeIndex) || 0) + 1);
+    }
+
+    const dispatches = [...allocations.entries()].map(([routeIndex, units]) => ({
+      routeIndex,
+      units,
+      visited: baseVisited,
+    }));
+    const forwardedUnits = dispatches.reduce((sum, dispatch) => sum + dispatch.units, 0);
+    const lastRouteIndex = eligibleIndexes[(incoming - 1) % eligibleIndexes.length];
+
+    return {
+      dispatches,
+      forwardedUnits,
+      droppedUnits: incoming - forwardedUnits,
+      nextCursor: (lastRouteIndex + 1) % routeCount,
+    };
+  }
+
+
+  /**
+   * Add a flight created during this simulation tick, merging it with another
+   * same-tick flight on the exact same route when one already exists.
+   *
+   * This is how a tower can show/send its own new soldier plus soldiers that
+   * arrived at that same tick as one visible group. The tick identifier stops
+   * this from becoming a stockpile: flights from earlier ticks are never
+   * merged, even when they use the same route.
+   */
+  function addOrMergeSameTickFlight(flights, newFlight, tickId) {
+    const nextFlights = Array.isArray(flights) ? flights.slice() : [];
+    const newFrom = Number(newFlight?.from);
+    const newTo = Number(newFlight?.to);
+    const newTeam = String(newFlight?.team || "");
+    const newUnits = clamp(Math.floor(Number(newFlight?.units) || 1), 1, 500);
+    const newVisited = Array.isArray(newFlight?.visited) ? newFlight.visited.map(Number) : [newFrom];
+    const existingIndex = nextFlights.findIndex((flight) =>
+      Number(flight?.createdAtTick) === Number(tickId)
+      && Number(flight?.from) === newFrom
+      && Number(flight?.to) === newTo
+      && String(flight?.team || "") === newTeam);
+
+    if (existingIndex < 0) {
+      nextFlights.push({ ...newFlight, units: newUnits, visited: [...new Set(newVisited)].slice(0, 20), createdAtTick: tickId });
+      return nextFlights;
+    }
+
+    const existing = nextFlights[existingIndex];
+    const existingUnits = clamp(Math.floor(Number(existing.units) || 1), 1, 500);
+    nextFlights[existingIndex] = {
+      ...existing,
+      units: Math.min(500, existingUnits + newUnits),
+      visited: [...new Set([
+        ...(Array.isArray(existing.visited) ? existing.visited.map(Number) : []),
+        ...newVisited,
+      ])].slice(0, 20),
+    };
+    return nextFlights;
+  }
+
+  /**
+   * Convert saved flight sizes while upgrading an old saved game.
+   *
+   * In save version 4, level-60 towers could accumulate relay packets for
+   * a long time and later save them as one oversized flight. A normal generated
+   * flight from such a tower contained exactly one soldier. On the first load
+   * after this fix, reduce an old level-60 flight to that one generated soldier
+   * so a historic relay backlog cannot still hit a tower as (for example) 276.
+   * Current version-5 flights keep their saved size because they represent an
+   * immediate pass-through packet from a particular arrival tick.
+   */
+  function normalizeSavedFlightUnits(units, sourceLevel, saveVersion) {
+    const safeUnits = clamp(Math.floor(Number(units) || 1), 1, 500);
+    const version = Math.max(0, Math.floor(Number(saveVersion) || 0));
+    if (version === 4 && normalizeLevel(sourceLevel) >= MAX_TOWER_LEVEL && safeUnits > 1) return 1;
+    return safeUnits;
   }
 
   return Object.freeze({
@@ -244,5 +352,8 @@
     removeReverseDirectionFlights,
     replaceRouteForPair,
     planDispatch,
+    planImmediateRelay,
+    addOrMergeSameTickFlight,
+    normalizeSavedFlightUnits,
   });
 });
