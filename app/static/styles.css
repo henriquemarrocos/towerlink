@@ -95,10 +95,12 @@ h1, h2, h3, p { margin-top: 0; }
 .board-wrap { position: relative; width: 100%; background: #0a1428; overflow: hidden; }
 #gameBoard { display: block; width: 100%; height: auto; aspect-ratio: 1000 / 620; touch-action: manipulation; }
 .edge-line { stroke: #59718f; stroke-width: 2; stroke-dasharray: 5 9; opacity: .42; }
-.route-line { stroke-width: 3.2; stroke-linecap: round; opacity: .96; filter: url(#softGlow); }
+.active-route { pointer-events: none; }
+.route-underlay { fill: none; stroke: #07101f; stroke-width: 10; stroke-linecap: round; opacity: .98; }
+.route-line { fill: none; stroke-width: 5.2; stroke-linecap: round; opacity: 1; filter: url(#softGlow); vector-effect: non-scaling-stroke; }
 .route-line.blue { stroke: #4db7ff; marker-end: url(#arrowBlue); }
 .route-line.red { stroke: #ff6e85; marker-end: url(#arrowRed); }
-.route-hit { stroke: transparent; stroke-width: 17; cursor: pointer; }
+.route-hit { fill: none; stroke: transparent; stroke-width: 19; cursor: pointer; pointer-events: stroke; }
 .tower-group { cursor: pointer; outline: none; }
 .tower-group .tower-halo { opacity: .14; }
 .tower-group.blue .tower-halo { fill: #40aaff; }

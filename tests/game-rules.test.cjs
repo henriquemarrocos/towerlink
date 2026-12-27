@@ -76,6 +76,47 @@ test('connected level-20 tower dispatches one soldier on BOTH routes without con
   assert.equal(plan.nextSendAt, 1050);
 });
 
+
+test('the newest route command is the only active direction for a tower pair', () => {
+  const aToB = { from: 1, to: 2, team: 'blue', nextSendAt: 100 };
+  const cToD = { from: 3, to: 4, team: 'red', nextSendAt: 110 };
+  const bToA = { from: 2, to: 1, team: 'blue', nextSendAt: 120 };
+
+  assert.deepEqual(
+    Rules.keepLatestRoutePerPair([aToB, cToD, bToA]),
+    [cToD, bToA],
+  );
+});
+
+test('reversing a route replaces the old route and preserves unrelated tower pairs', () => {
+  const oldRoute = { from: 1, to: 2, team: 'blue', nextSendAt: 100 };
+  const otherRoute = { from: 2, to: 3, team: 'blue', nextSendAt: 110 };
+  const newRoute = { from: 2, to: 1, team: 'blue', nextSendAt: 120 };
+  const result = Rules.replaceRouteForPair(
+    [oldRoute, otherRoute],
+    [{ from: 1, to: 2, units: 1 }, { from: 2, to: 3, units: 1 }],
+    newRoute,
+  );
+
+  assert.deepEqual(result.routes, [otherRoute, newRoute]);
+  assert.deepEqual(result.flights, [{ from: 2, to: 3, units: 1 }]);
+  assert.equal(result.replaced, true);
+  assert.equal(result.directionWasReversed, true);
+});
+
+test('reversing a route cancels soldiers still travelling in the old direction only', () => {
+  const flights = [
+    { from: 1, to: 2, units: 2 }, // Superseded A -> B movement.
+    { from: 2, to: 1, units: 1 }, // Already moving in the new B -> A direction.
+    { from: 2, to: 3, units: 4 }, // Unrelated tower pair.
+  ];
+
+  assert.deepEqual(
+    Rules.removeReverseDirectionFlights(flights, { from: 2, to: 1 }),
+    [flights[1], flights[2]],
+  );
+});
+
 test('level-60 relay bundles its own soldier plus an incoming friendly soldier', () => {
   const plan = Rules.planDispatch({
     sourceId: 1,

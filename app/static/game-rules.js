@@ -90,6 +90,72 @@
     return Math.max(0, Math.floor(Number(currentLinkCount) || 0)) < maxOutgoingLinks(level);
   }
 
+  /**
+   * Keep only the most recently created route between each pair of towers.
+   *
+   * A map edge is undirected, but an active route is one-way. For example,
+   * [A -> B, B -> A] means the player changed the direction; only B -> A
+   * should remain. Route arrays are stored in creation order, so the later
+   * entry wins. The returned routes keep the order of their winning entries.
+   * Invalid/self routes are ignored here; the game also validates ownership
+   * and map adjacency before accepting routes.
+   */
+  function keepLatestRoutePerPair(routes) {
+    if (!Array.isArray(routes)) return [];
+    const latestByPair = new Map();
+    routes.forEach((route, index) => {
+      const from = Number(route?.from);
+      const to = Number(route?.to);
+      if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return;
+      const pairKey = from < to ? `${from}:${to}` : `${to}:${from}`;
+      latestByPair.set(pairKey, { route, index });
+    });
+    return [...latestByPair.values()]
+      .sort((a, b) => a.index - b.index)
+      .map(({ route }) => route);
+  }
+
+  /**
+   * Cancel soldier groups travelling along the direction being replaced.
+   * When a new route is B -> A, an existing A -> B flight is removed. Flights
+   * going B -> A or travelling on other tower pairs are left untouched.
+   */
+  function removeReverseDirectionFlights(flights, newRoute) {
+    if (!Array.isArray(flights)) return [];
+    const from = Number(newRoute?.from);
+    const to = Number(newRoute?.to);
+    return flights.filter((flight) =>
+      !(Number(flight?.from) === to && Number(flight?.to) === from));
+  }
+
+  /**
+   * Replace the active direction for one tower pair and clean up old flights.
+   * This is the full rule used by the player and rival AI when making a new
+   * connection. Other tower pairs keep their current routes and flights.
+   */
+  function replaceRouteForPair(routes, flights, newRoute) {
+    const from = Number(newRoute?.from);
+    const to = Number(newRoute?.to);
+    const currentRoutes = Array.isArray(routes) ? routes : [];
+    const previousRoutes = currentRoutes.filter((route) =>
+      (Number(route?.from) === from && Number(route?.to) === to)
+      || (Number(route?.from) === to && Number(route?.to) === from));
+    const directionWasReversed = previousRoutes.some((route) =>
+      Number(route.from) === to && Number(route.to) === from);
+    const nextRoutes = currentRoutes.filter((route) =>
+      !((Number(route?.from) === from && Number(route?.to) === to)
+        || (Number(route?.from) === to && Number(route?.to) === from)));
+    nextRoutes.push(newRoute);
+    return {
+      routes: nextRoutes,
+      flights: directionWasReversed
+        ? removeReverseDirectionFlights(flights, newRoute)
+        : (Array.isArray(flights) ? flights : []),
+      replaced: previousRoutes.length > 0,
+      directionWasReversed,
+    };
+  }
+
   /*
    * Every connected tower creates one outgoing soldier for EACH active route
    * on a dispatch beat. These are generated troops, not removed from tower
@@ -174,6 +240,9 @@
     applyAttack,
     maxOutgoingLinks,
     canAddLink,
+    keepLatestRoutePerPair,
+    removeReverseDirectionFlights,
+    replaceRouteForPair,
     planDispatch,
   });
 });

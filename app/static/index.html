@@ -13,7 +13,7 @@
   <meta name="theme-color" content="#080e1d">
   <meta name="description" content="Towerlink is a quick strategy game about connecting towers, sending units and conquering the map.">
   <title>Towerlink — Connect. Grow. Conquer.</title>
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=4.1.0">
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -107,7 +107,7 @@
           </div>
           <div class="arena-footer">
             <div class="legend"><span><i class="legend-dot blue"></i>You</span><span><i class="legend-dot red"></i>Rival</span><span><i class="legend-dot neutral"></i>Neutral</span></div>
-            <div class="board-tip" id="boardTip">Tap a blue tower, then tap a glowing neighbour to create a link.</div>
+            <div class="board-tip" id="boardTip">Tap a blue tower, then a neighbour to connect. Tap the pair in reverse order to reverse the flow.</div>
           </div>
         </section>
 
@@ -142,7 +142,7 @@
           </div>
         </aside>
       </div>
-      <div class="mobile-actions"><button class="mobile-restart" id="mobileRestartButton" type="button">↻ Restart</button><span>Tap tower → tap glowing neighbour</span><button class="mobile-pause" id="mobilePauseButton" type="button">Ⅱ Pause</button></div>
+      <div class="mobile-actions"><button class="mobile-restart" id="mobileRestartButton" type="button">↻ Restart</button><span>Tap tower → neighbour · reverse order to reverse flow</span><button class="mobile-pause" id="mobilePauseButton" type="button">Ⅱ Pause</button></div>
     </section>
 
     <!-- Result dialog shown after either side controls every tower. -->
@@ -162,7 +162,7 @@
   </main>
 
   <!-- Load pure rules first; game.js expects window.TowerlinkRules to exist. -->
-  <script src="/static/game-rules.js?v=4.0.0" defer></script>
-  <script src="/static/game.js?v=4.0.0" defer></script>
+  <script src="/static/game-rules.js?v=4.1.0" defer></script>
+  <script src="/static/game.js?v=4.1.0" defer></script>
 </body>
 </html>

@@ -318,8 +318,12 @@
       && nodes.some((n) => n.id === route.to)
       && config.edges.some(([a, b]) => (a === route.from && b === route.to) || (a === route.to && b === route.from))
       && [TEAM.BLUE, TEAM.RED].includes(route.team)) : [];
+    // Older saves may contain routes in both directions between the same
+    // towers. Keep the newest command so loading a save cannot restore a
+    // two-way soldier flow that the current game rules forbid.
+    const oneWaySavedRoutes = Rules.keepLatestRoutePerPair(savedRoutes);
     const restoredLinkCounts = new Map();
-    const routes = savedRoutes.filter((route) => {
+    const routes = oneWaySavedRoutes.filter((route) => {
       const source = nodes.find((node) => node.id === route.from);
       const used = restoredLinkCounts.get(route.from) || 0;
       if (!source || used >= Rules.maxOutgoingLinks(source.level)) return false;
@@ -498,8 +502,33 @@
     return state?.edges.some((edge) => (edge.from === a && edge.to === b) || (edge.from === b && edge.to === a));
   }
   function routeId(route) { return `${route.team}-${route.from}-${route.to}`; }
+  function sameTowerPair(route, fromId, toId) {
+    return (route.from === fromId && route.to === toId)
+      || (route.from === toId && route.to === fromId);
+  }
   function getRoute(from, to, team = TEAM.BLUE) {
     return state?.routes.find((route) => route.from === from && route.to === to && route.team === team);
+  }
+  /** Find the active direction, regardless of which endpoint is the source. */
+  function getRouteBetween(from, to) {
+    return state?.routes.find((route) => sameTowerPair(route, from, to));
+  }
+
+  /**
+   * Install the newest direction for a tower pair.
+   *
+   * The pair is exclusive: if A -> B is replaced by B -> A, the old route is
+   * removed and any A -> B soldier groups already in flight are cancelled.
+   * This prevents the screen from showing both directions after the player
+   * changes their mind. Sending does not spend tower strength, so cancelling
+   * those old moving groups does not reduce either tower's level.
+   */
+  function setLatestRoute(newRoute) {
+    // Keep the route-pair rule in game-rules.js so it is independently tested.
+    const replacement = Rules.replaceRouteForPair(state.routes, state.flights, newRoute);
+    state.routes = replacement.routes;
+    state.flights = replacement.flights;
+    return replacement;
   }
   function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 
@@ -517,12 +546,17 @@
       playTone(180, 0.08);
       return;
     }
-    const existing = getRoute(from.id, to.id, TEAM.BLUE);
-    if (existing) {
-      state.routes = state.routes.filter((route) => route !== existing);
+    const existing = getRouteBetween(from.id, to.id);
+    const isSameDirection = Boolean(existing
+      && existing.from === from.id && existing.to === to.id && existing.team === TEAM.BLUE);
+    if (isSameDirection) {
+      // Tapping the already-active blue direction still toggles that link off.
+      state.routes = state.routes.filter((route) => !sameTowerPair(route, from.id, to.id));
       showToast(`Link disconnected: ${from.name} → ${to.name}`);
       playTone(260, 0.06);
     } else {
+      // Check capacity before replacing an existing opposite route. If this
+      // source has no free slot, keep the previous direction unchanged.
       const activeLinks = outgoingRoutes(from, TEAM.BLUE).length;
       const linkLimit = maxOutgoingLinks(from);
       if (!Rules.canAddLink(from.level, activeLinks)) {
@@ -530,8 +564,16 @@
         playTone(180, 0.08);
         return;
       }
-      state.routes.push({ from: from.id, to: to.id, team: TEAM.BLUE, nextSendAt: Date.now() + 300 });
-      showToast(`Link established: ${from.name} → ${to.name} (${activeLinks + 1}/${linkLimit})`);
+      const replacement = setLatestRoute({
+        from: from.id, to: to.id, team: TEAM.BLUE, nextSendAt: Date.now() + 300,
+      });
+      if (replacement.directionWasReversed) {
+        showToast(`Direction changed: ${from.name} → ${to.name}. The previous flow was stopped.`);
+      } else if (replacement.replaced) {
+        showToast(`Link updated: ${from.name} → ${to.name}`);
+      } else {
+        showToast(`Link established: ${from.name} → ${to.name} (${activeLinks + 1}/${linkLimit})`);
+      }
       playTone(620, 0.08);
     }
     inspectedNodeId = from.id;
@@ -593,7 +635,7 @@
     } else if (selectedNodeId === clicked.id) {
       selectedNodeId = null;
       inspectedNodeId = clicked.id;
-      $("boardTip").textContent = "Tap a blue tower, then tap one of its glowing neighbours to link it.";
+      $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Tap the pair in reverse order to reverse the flow.";
     } else if (clicked.team === TEAM.BLUE && !edgeExists(selectedNodeId, clicked.id)) {
       // Tapping a different friendly tower that is not a neighbour changes the
       // source selection instead of leaving the player stuck on the old source.
@@ -609,9 +651,9 @@
       if (source && source.team === TEAM.BLUE) {
         const used = outgoingRoutes(source, TEAM.BLUE).length;
         const limit = maxOutgoingLinks(source);
-        $("boardTip").textContent = `${source.name}: ${used}/${limit} outgoing links used. Tap another glowing neighbour to add a link; tap the source again to deselect.`;
+        $("boardTip").textContent = `${source.name}: ${used}/${limit} outgoing links used. Tap another glowing neighbour to add a route, or tap the receiving tower then source to reverse a route; tap the source again to deselect.`;
       } else {
-        $("boardTip").textContent = "Tap a blue tower, then tap one of its glowing neighbours to link it.";
+        $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Tap the pair in reverse order to reverse the flow.";
       }
     }
     render();
@@ -639,7 +681,9 @@
       return priorityB - priorityA;
     });
     const target = neighbours[0];
-    state.routes.push({ from: source.id, to: target.id, team: TEAM.RED, nextSendAt: now + 350 });
+    // The rival follows the same one-direction-per-pair rule. Its newest
+    // command replaces any existing blue route in the opposite direction.
+    setLatestRoute({ from: source.id, to: target.id, team: TEAM.RED, nextSendAt: now + 350 });
   }
 
   /**
@@ -931,12 +975,20 @@
     }).join("");
     $("edgeLayer").innerHTML = edgeHtml;
 
+    // Draw from the same exclusive route list used by the simulation. This
+    // extra normalization is a safety net for old/in-memory states: one pair
+    // can never produce two visible arrows in opposite directions.
+    state.routes = Rules.keepLatestRoutePerPair(state.routes);
     $("routeLayer").innerHTML = state.routes.map((route) => {
       const a = nodeById(route.from); const b = nodeById(route.to);
       if (!a || !b) return "";
       const cls = route.team === TEAM.BLUE ? "blue" : "red";
       const key = routeId(route);
-      return `<g><line class="route-line ${cls}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/><line class="route-hit" data-route="${key}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/></g>`;
+      return `<g class="active-route ${cls}" data-active-route="${key}">
+        <line class="route-underlay" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
+        <line class="route-line ${cls}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
+        <line class="route-hit" data-route="${key}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
+      </g>`;
     }).join("");
 
     $("flightLayer").innerHTML = state.flights.map((flight) => {
@@ -1059,7 +1111,7 @@
     $("boardOverlay").hidden = true;
     $("pauseButton").innerHTML = "Ⅱ <span>Pause</span>";
     $("mobilePauseButton").textContent = "Ⅱ Pause";
-    $("boardTip").textContent = "Tap a blue tower, then tap one of its glowing neighbours to link it.";
+    $("boardTip").textContent = "Tap a blue tower, then a neighbour to connect. Tap the pair in reverse order to reverse the flow.";
     lastFrame = Date.now();
     updateLevelHeader();
     render();

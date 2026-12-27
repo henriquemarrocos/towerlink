@@ -32,6 +32,8 @@ These are outgoing routes, not total routes. A tower may also have incoming rout
 
 A route is directional. Connecting A to B means A sends to B; it does not automatically create a route from B back to A. The map edge only says that the two towers are neighbours and may be connected.
 
+**Only one direction can be active between a pair of towers.** For example, if A is currently sending to B and the player then selects B followed by A, the command changes the route to B → A. The old A → B route is removed. Soldiers that were still travelling A → B are cancelled when the direction changes, so the board never shows simultaneous flows in both directions. The newest route command wins. The rival AI follows the same rule, and older saved games are cleaned up when they are loaded.
+
 ## Sending soldiers
 
 Each connected source tower has a dispatch interval based on its level. Higher-level towers dispatch more quickly, with a minimum interval of 520 milliseconds.
@@ -83,3 +85,7 @@ When ownership changes, routes that were sent by the former owner are removed if
 ## Timing note
 
 The simulation checks for changes approximately every 100 milliseconds. Production and dispatch use their own per-tower timers, so a visible action does not necessarily happen on every 100 ms simulation frame.
+
+## Route appearance
+
+Every active route is drawn as a solid, thick team-coloured line with an arrow. Dashed lines are only possible map connections; they are not active soldier routes. The route highlight and soldier dispatch both read from the same active route list. If an active route exists, its solid line should remain visible while the route is active. The static asset version in `index.html` is increased whenever these visuals change so the browser does not keep using an older cached copy.

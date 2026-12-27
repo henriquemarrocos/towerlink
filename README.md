@@ -1,5 +1,7 @@
 # Towerlink — browser strategy game
 
+**Updated build:** one-direction-per-pair route fix (v4.1.0 static assets).
+
 Towerlink is a small, mobile-friendly strategy game that runs in a web browser. The player connects towers, sends soldiers along one-way routes, captures neutral and rival towers, and works through a six-sector campaign.
 
 This project is intended to be understandable and maintainable by someone who is not a professional developer. The Python backend (`app/main.py`) contains detailed explanations, and the `docs/` folder includes plain-English guides to the code and rules.
@@ -58,10 +60,11 @@ The file `app/main.py` also contains extensive inline comments and Python docstr
 | Connected tower | Does not passively grow; friendly arrivals can increase its level. |
 | Outgoing links | 1 below level 20, 2 from level 20, 3 from level 30. |
 | Dispatch | One generated soldier per active outgoing route on the same dispatch beat. |
+| Route direction | Only one direction can be active between two towers. A newer reverse connection replaces the old direction. |
 | Level-60 tower | Stops growing, creates its own outgoing soldiers and forwards friendly soldiers it receives. |
 | Enemy attack | Reduces the tower's strength or captures it if the attack is strong enough. |
 
-For the complete explanation, including examples of relay packets and one-way routes, see [GAME_RULES.md](docs/GAME_RULES.md).
+For the complete explanation, including examples of relay packets, one-way routes and route replacement, see [GAME_RULES.md](docs/GAME_RULES.md).
 
 ## Project folder map
 
@@ -120,7 +123,7 @@ The tests use Node.js and its built-in test runner. From the project folder:
 node --test tests/game-rules.test.cjs
 ```
 
-They check the level-60 cap, idle tower growth, friendly reinforcements, enemy attacks, link limits, simultaneous dispatch, level-60 relay behaviour and prevention of circular relay traffic.
+They check the level-60 cap, idle tower growth, friendly reinforcements, enemy attacks, link limits, simultaneous dispatch, level-60 relay behaviour, prevention of circular relay traffic, latest-direction-wins route replacement and cancellation of old-direction flights.
 
 ## Important limitations
 

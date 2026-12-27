@@ -57,7 +57,7 @@ Towerlink/
 | Tower | A point on the map owned by blue, red or nobody (neutral). |
 | Level / strength | The same value. Sending soldiers does not reduce it. Maximum is 60. |
 | Edge | A possible map connection between two neighbouring towers. |
-| Route / link | An active one-way connection from a source tower to a destination tower. |
+| Route / link | An active one-way connection from a source tower to a destination tower. Only one direction can exist between the same pair; the newest command replaces the previous direction. |
 | Flight | A group of soldiers currently travelling along a route. |
 | Relay packet | Friendly soldiers waiting inside a level-60 tower to be forwarded. |
 | Tick | One small step of the simulation. The browser calls the simulation roughly ten times per second. |

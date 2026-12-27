@@ -70,7 +70,7 @@ DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 # into HTTP endpoints. The built-in API documentation is available at /docs.
 app = FastAPI(
     title="Towerlink",
-    version="0.4",
+    version="0.4.1",
     description=(
         "Local browser game server. Serves the game and stores player progress "
         "in SQLite. The game simulation itself runs in the browser."
