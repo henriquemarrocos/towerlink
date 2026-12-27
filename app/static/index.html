@@ -1,4 +1,11 @@
 <!doctype html>
+<!--
+  Towerlink's single-page browser interface.
+  index.html defines the screen structure and element IDs. The visual design
+  is in styles.css; all behaviour and game simulation are in game.js.
+  Keep the script order at the bottom: game.js depends on TowerlinkRules, which
+  is exposed by game-rules.js first.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -25,6 +32,7 @@
       </div>
     </header>
 
+    <!-- Welcome/profile screen: submitting this form loads or creates a player. -->
     <section class="welcome-screen" id="welcomeScreen">
       <div class="welcome-copy">
         <div class="eyebrow"><span class="eyebrow-line"></span> REAL-TIME STRATEGY</div>
@@ -52,6 +60,7 @@
       <div class="welcome-orbit orbit-b"></div>
     </section>
 
+    <!-- Main match screen: SVG board plus tower details and campaign statistics. -->
     <section class="game-screen" id="gameScreen" hidden>
       <div class="game-heading">
         <div>
@@ -105,7 +114,7 @@
         <aside class="side-panel">
           <div class="stats-grid">
             <div class="stat-card"><span class="stat-label">YOUR TOWERS</span><strong id="ownedCount">1</strong><span class="stat-foot">of <b id="totalCount">5</b> towers</span></div>
-            <div class="stat-card"><span class="stat-label">TOTAL UNITS</span><strong id="unitCount">16</strong><span class="stat-foot">across your network</span></div>
+            <div class="stat-card"><span class="stat-label">NETWORK STRENGTH</span><strong id="unitCount">16</strong><span class="stat-foot">combined tower levels</span></div>
             <div class="stat-card score-card"><span class="stat-label">CAMPAIGN SCORE</span><strong id="scoreCount">0</strong><span class="stat-foot">best <b id="bestScore">0</b></span></div>
             <div class="stat-card"><span class="stat-label">TOWERS TO GO</span><strong id="remainingCount">4</strong><span class="stat-foot">to control the sector</span></div>
           </div>
@@ -115,8 +124,8 @@
             <div class="tower-empty" id="towerEmpty"><div class="empty-crosshair">⌖</div><p>Select one of your towers to inspect it and create a link.</p></div>
             <div class="tower-detail" id="towerDetail" hidden>
               <div class="detail-top"><div class="detail-icon" id="detailIcon">⌂</div><div><strong id="detailName">Relay One</strong><span id="detailOwner">BLUE CONTROL</span></div><span class="level-pill" id="detailLevel">LV. 1</span></div>
-              <div class="detail-metrics"><div><span>UNITS</span><strong id="detailUnits">16</strong></div><div><span>PRODUCTION</span><strong id="detailRate">1 / sec</strong></div><div><span>LINKS</span><strong id="detailLinks">0</strong></div></div>
-              <div class="upgrade-track"><div class="upgrade-track-head"><span>NEXT UPGRADE</span><b id="upgradeText">0 / 10</b></div><div class="upgrade-bar"><i id="upgradeBar"></i></div><small id="upgradeHint">Every 10 generated or received friendly units adds a level. Level 20 unlocks a second link.</small></div>
+              <div class="detail-metrics"><div><span>LEVEL</span><strong id="detailUnits">18 / 60</strong></div><div><span>PRODUCTION</span><strong id="detailRate">1 / sec</strong></div><div><span>LINKS</span><strong id="detailLinks">0</strong></div></div>
+              <div class="upgrade-track"><div class="upgrade-track-head"><span>TOWER LEVEL</span><b id="upgradeText">0 / 10</b></div><div class="upgrade-bar"><i id="upgradeBar"></i></div><small id="upgradeHint">Unconnected towers gain one level each growth tick. Level 20 unlocks a second link; level 30 unlocks a third.</small></div>
             </div>
           </div>
 
@@ -136,6 +145,7 @@
       <div class="mobile-actions"><button class="mobile-restart" id="mobileRestartButton" type="button">↻ Restart</button><span>Tap tower → tap glowing neighbour</span><button class="mobile-pause" id="mobilePauseButton" type="button">Ⅱ Pause</button></div>
     </section>
 
+    <!-- Result dialog shown after either side controls every tower. -->
     <section class="result-modal" id="resultModal" hidden>
       <div class="result-card">
         <div class="result-burst" id="resultBurst">✦</div>
@@ -151,7 +161,8 @@
     <footer class="app-footer"><span>TOWERLINK <i>•</i> LOCAL CAMPAIGN</span><span>Progress saved to your local game server</span></footer>
   </main>
 
-  <script src="/static/game-rules.js?v=3.0.0" defer></script>
-  <script src="/static/game.js?v=3.0.0" defer></script>
+  <!-- Load pure rules first; game.js expects window.TowerlinkRules to exist. -->
+  <script src="/static/game-rules.js?v=4.0.0" defer></script>
+  <script src="/static/game.js?v=4.0.0" defer></script>
 </body>
 </html>

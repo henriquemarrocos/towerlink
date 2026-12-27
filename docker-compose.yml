@@ -1,14 +1,28 @@
+# Docker Compose starts Towerlink and attaches a persistent database volume.
+# Typical commands, run from this folder:
+#   docker compose up --build -d   Start/rebuild the game in the background
+#   docker compose logs -f         Follow server messages
+#   docker compose down            Stop/remove the container but KEEP player data
+#   docker compose down -v         Also DELETE the database volume and player data
 services:
   towerlink:
     build: .
     container_name: towerlink-game
+    # Browser address is http://localhost:8080. The app listens on 8000 inside
+    # the container, so the format here is HOST_PORT:CONTAINER_PORT.
     ports:
       - "8080:8000"
     environment:
+      # Must match the file path used by the Python server in the container.
       DATABASE_PATH: /data/towerlink.sqlite3
     volumes:
+      # Keep SQLite data outside the replaceable container image.
       - towerlink_data:/data
     restart: unless-stopped
 
 volumes:
   towerlink_data:
+    # Default name intentionally points at the v3/v4 data volume to support
+    # an existing local installation. Change TOWERLINK_DATA_VOLUME in a .env
+    # file only when you know the name of the volume containing your old saves.
+    name: ${TOWERLINK_DATA_VOLUME:-towerlink-v3_towerlink_data}

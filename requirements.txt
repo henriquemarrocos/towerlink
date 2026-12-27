@@ -1,2 +1,4 @@
+# Python packages used by app/main.py.
+# Keep versions pinned so a rebuild uses known dependency versions.
 fastapi==0.115.6
 uvicorn[standard]==0.34.0

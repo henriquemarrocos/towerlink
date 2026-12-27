@@ -1,4 +1,27 @@
-/* Towerlink: browser-based tower capture strategy game. */
+/**
+ * Towerlink browser game: screen, controls, campaign and live simulation.
+ *
+ * This file runs in the player's browser. The companion game-rules.js file
+ * contains small, deterministic rule functions; this file calls those rules
+ * while managing the board, animations, AI, saving and user interaction.
+ *
+ * Main flow:
+ * 1. init() wires the page controls and shows the welcome screen.
+ * 2. enterGame() asks the Python API for a player profile and restores a save.
+ * 3. startLoops() starts the simulation clock and periodic auto-save.
+ * 4. tick() updates tower growth, outgoing routes, travelling flights and AI.
+ * 5. render() redraws the SVG board and the information panels.
+ *
+ * Important state fields:
+ * - state.nodes: towers (each tower's level is also its strength).
+ * - state.edges: map connections where links are allowed to be created.
+ * - state.routes: active one-way links that send soldiers automatically.
+ * - state.flights: soldier groups currently travelling between towers.
+ * - node.relayPackets: friendly arrivals waiting inside a level-60 relay.
+ *
+ * The game is intentionally local/single-player. The Python API saves profiles;
+ * it does not simulate the battle. For a plain-English tour, see docs/PROJECT_GUIDE.md.
+ */
 (() => {
   "use strict";
 
@@ -7,6 +30,12 @@
   const Rules = window.TowerlinkRules;
   if (!Rules) throw new Error("Towerlink game rules did not load.");
   const TEAM = { BLUE: "blue", RED: "red", NEUTRAL: "neutral" };
+  // -------------------------------------------------------------------------
+  // Campaign map data
+  // Each node is [id, x, y, startingTeam, startingLevel, displayName].
+  // Each edge is [nodeIdA, nodeIdB]. Edges define possible links; a player
+  // creates an active, one-way route from one endpoint to the other in play.
+  // -------------------------------------------------------------------------
   const LEVELS = [
     {
       title: "First Contact", subtitle: "Capture the relay chain and take the rival headquarters.",
@@ -90,6 +119,11 @@
     },
   ];
 
+  // -------------------------------------------------------------------------
+  // Live browser state
+  // These values are kept in memory while a match is running. serializeState()
+  // converts the parts that need to survive a refresh into a save object.
+  // -------------------------------------------------------------------------
   let player = null;
   let profile = null;
   let state = null;
@@ -110,19 +144,48 @@
   function fmt(value) { return Math.max(0, Math.floor(value || 0)).toLocaleString(); }
   function levelConfig(level) { return LEVELS[clamp(level, 1, LEVELS.length) - 1]; }
   const MAX_TOWER_LEVEL = Rules.MAX_TOWER_LEVEL;
-  function normalizedTowerProgress(tower) {
-    const progress = Rules.normalizeProgress(tower.level, tower.xp);
-    tower.level = progress.level;
-    tower.xp = progress.xp;
-    return progress;
+  /**
+   * Enforce the single-strength-value rule on a tower object.
+   *
+   * ``level`` is the authoritative value. ``units`` is mirrored only to keep
+   * older save fields and existing display code compatible. Sending soldiers
+   * never subtracts from either field. ``xp`` is retained as zero for legacy
+   * compatibility; the current game no longer uses experience points.
+   */
+  function normalizeTowerLevel(tower) {
+    // Level is the tower's strength. Keep the legacy `units` field mirrored
+    // so older saves and the existing HUD remain compatible.
+    const level = Rules.normalizeLevel(tower.level ?? tower.units);
+    tower.level = level;
+    tower.units = level;
+    tower.xp = 0;
+    return level;
   }
+  /** Change a tower's strength/level without allowing a value above 60. */
+  function setTowerLevel(tower, level, team = tower.team) {
+    const oldLevel = normalizeTowerLevel(tower);
+    const nextLevel = Rules.normalizeLevel(level);
+    tower.level = nextLevel;
+    tower.units = nextLevel;
+    tower.xp = 0;
+    if (nextLevel > oldLevel && team === TEAM.BLUE) {
+      showToast(`${tower.name} upgraded to level ${nextLevel}.`);
+    }
+    return nextLevel;
+  }
+  /**
+   * Calculate the tower's growth/dispatch interval in milliseconds.
+   * Higher-level towers act more quickly, down to a minimum 520 ms interval.
+   */
   function productionMs(tower) { const level = clamp(tower.level, 1, MAX_TOWER_LEVEL); return Math.max(520, 1450 - (level - 1) * 15.75); }
-  function sendMs(tower) { const level = clamp(tower.level, 1, MAX_TOWER_LEVEL); return Math.max(560, 1180 - (level - 1) * 10.5); }
-  function unitCap(tower) { const level = clamp(tower.level, 1, MAX_TOWER_LEVEL); return Math.min(500, 34 + (level - 1) * 8); }
+  function sendMs(tower) { return productionMs(tower); }
   function maxOutgoingLinks(tower) { return tower ? Rules.maxOutgoingLinks(tower.level) : 1; }
   function outgoingRoutes(tower, team = tower?.team) {
     if (!tower) return [];
     return state.routes.filter((route) => route.from === tower.id && route.team === team);
+  }
+  function hasAnyConnection(tower) {
+    return Boolean(tower && state.routes.some((route) => route.from === tower.id || route.to === tower.id));
   }
   function ownerLabel(team) { return team === TEAM.BLUE ? "BLUE CONTROL" : team === TEAM.RED ? "RIVAL CONTROL" : "UNCLAIMED"; }
 
@@ -171,14 +234,24 @@
     } catch (_) { /* Audio is optional. */ }
   }
 
+  /**
+   * Build a fresh board from one of the campaign maps.
+   * This is used for a new player, a new sector, and the Restart button.
+   * Each tower starts with the level listed in LEVELS; no routes or flights
+   * exist until the player or AI creates routes.
+   */
   function createNewState(level, score) {
     const config = levelConfig(level);
     const now = Date.now();
-    const nodes = config.nodes.map(([id, x, y, team, units, name]) => ({
-      id, x, y, team, units, name, level: 1, xp: 0, relayPackets: [], dispatchCursor: 0, lastProductionAt: now,
-    }));
+    const nodes = config.nodes.map(([id, x, y, team, startingLevel, name]) => {
+      const level = Rules.normalizeLevel(startingLevel);
+      return {
+        id, x, y, team, units: level, name, level, xp: 0,
+        relayPackets: [], dispatchCursor: 0, lastProductionAt: now,
+      };
+    });
     return {
-      version: 3,
+      version: 4,
       level,
       nodes,
       edges: config.edges.map(([from, to]) => ({ from, to })),
@@ -194,6 +267,17 @@
 
   function nodesExistInConfig(config, id) { return config.nodes.some(([nodeId]) => nodeId === Number(id)); }
 
+  /**
+   * Validate and rebuild a saved board before showing it to the player.
+   *
+   * The function does not blindly trust stored JSON: it checks the campaign
+   * level, tower IDs, teams, map edges, route owners, link limits and flight
+   * values. It also migrates old v1-v3 saves, where ``units`` was the visible
+   * strength and ``level`` was a separate XP counter. The current game uses
+   * the old visible strength as the unified level, capped at 60.
+   *
+   * Returns a complete state object, or null if the save cannot be restored.
+   */
   function restoreState(saved) {
     if (!saved || !Number.isInteger(saved.level) || saved.level < 1 || saved.level > LEVELS.length) return null;
     const config = levelConfig(saved.level);
@@ -203,7 +287,10 @@
     const nodes = config.nodes.map(([id, x, y, _team, _units, defaultName]) => {
       const old = byId.get(id);
       if (!old || ![TEAM.BLUE, TEAM.RED, TEAM.NEUTRAL].includes(old.team)) return null;
-      const progress = Rules.normalizeProgress(old.level, old.xp);
+      // Migration from v1-v3: the old `units` field represented the tower's
+      // visible strength, while `level` was a separate XP counter. The new
+      // rules intentionally unify them, so restore from the old strength.
+      const restoredLevel = Rules.normalizeLevel(old.units ?? old.level);
       const relayPackets = Array.isArray(old.relayPackets)
         ? old.relayPackets.slice(0, 100).map((packet) => ({
             units: clamp(Math.floor(Number(packet.units) || 1), 1, 500),
@@ -214,11 +301,11 @@
         : [];
       return {
         id, x, y, team: old.team,
-        units: clamp(Number(old.units) || 0, 0, 500),
+        units: restoredLevel,
         name: defaultName,
-        level: progress.level,
-        xp: progress.xp,
-        relayPackets: progress.level >= MAX_TOWER_LEVEL ? relayPackets : [],
+        level: restoredLevel,
+        xp: 0,
+        relayPackets: restoredLevel >= MAX_TOWER_LEVEL ? relayPackets : [],
         dispatchCursor: Math.max(0, Math.floor(Number(old.dispatchCursor) || 0)),
         lastProductionAt: now - clamp(Number(old.prodElapsed) || 0, 0, 3000),
       };
@@ -250,7 +337,7 @@
     })).filter((flight) => nodes.some((n) => n.id === flight.from) && nodes.some((n) => n.id === flight.to) && [TEAM.BLUE, TEAM.RED].includes(flight.team)) : [];
     const elapsedMs = clamp(Number(saved.elapsedMs) || 0, 0, 24 * 60 * 60 * 1000);
     return {
-      version: 3,
+      version: 4,
       level: saved.level,
       nodes,
       edges: config.edges.map(([from, to]) => ({ from, to })),
@@ -264,18 +351,23 @@
     };
   }
 
+  /**
+   * Create a compact snapshot of the current match for the SQLite save API.
+   * Absolute clock times are stored as elapsed/cooldown durations so a saved
+   * match can resume correctly after the browser has been closed for a while.
+   */
   function serializeState() {
     if (!state || gameEnded) return null;
     const now = Date.now();
     return {
-      version: 3,
+      version: 4,
       level: state.level,
       score: state.score,
       levelStartScore: state.levelStartScore,
       elapsedMs: now - state.startedAt,
       nodes: state.nodes.map((node) => ({
-        id: node.id, team: node.team, units: node.units, level: node.level,
-        xp: node.xp, relayPackets: node.relayPackets || [], dispatchCursor: node.dispatchCursor || 0,
+        id: node.id, team: node.team, units: node.level, level: node.level,
+        xp: 0, relayPackets: node.relayPackets || [], dispatchCursor: node.dispatchCursor || 0,
         prodElapsed: now - node.lastProductionAt,
       })),
       routes: state.routes.map((route) => ({
@@ -299,6 +391,12 @@
     saveProgress(activeGame);
   }
 
+  /**
+   * Send player scores and the current board snapshot to the Python API.
+   * Only one save is sent at a time. If another save is requested while one is
+   * running, ``dirty`` records that a newer save is needed and it is retried
+   * shortly after the current request finishes.
+   */
   async function saveProgress(activeGameOverride) {
     if (!player || !profile) return;
     if (saveInFlight) { dirty = true; return; }
@@ -329,6 +427,10 @@
     }
   }
 
+  /**
+   * Create/load the player's profile, restore their active game, and start play.
+   * Re-entering the same name loads the existing profile from the API.
+   */
   async function enterGame(name) {
     $("loginError").textContent = "";
     const submitButton = $("loginForm").querySelector("button[type=submit]");
@@ -380,6 +482,7 @@
     $("levelTotal").textContent = `OF ${String(LEVELS.length).padStart(2, "0")}`;
   }
 
+  /** Start the 100 ms simulation loop and the periodic progress auto-save. */
   function startLoops() {
     if (tickHandle) clearInterval(tickHandle);
     if (saveHandle) clearInterval(saveHandle);
@@ -400,6 +503,11 @@
   }
   function distance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 
+  /**
+   * Add or remove a one-way route from a blue tower to an adjacent tower.
+   * The destination may be blue, neutral or red. The source must be blue and
+   * must have an unused outgoing-link slot for its current level.
+   */
   function connectTowers(fromId, toId) {
     const from = nodeById(fromId);
     const to = nodeById(toId);
@@ -444,6 +552,11 @@
       : null;
   }
 
+  /**
+   * Interpret a tap/click on a route or tower in the SVG game board.
+   * First tap selects a blue source; the next valid neighbour creates a route.
+   * The source stays selected so level-20/30 towers can add further links.
+   */
   function onBoardClick(event) {
     if (!state || paused || gameEnded) return;
     if (event.button !== undefined && event.button !== 0) return;
@@ -504,6 +617,11 @@
     render();
   }
 
+  /**
+   * Make one simple rival-AI expansion move.
+   * The AI chooses a red tower with spare link capacity, then prefers a nearby
+   * blue tower or a weaker neutral tower. This is a deliberately basic MVP AI.
+   */
   function makeAiMove(now) {
     const redTowers = state.nodes.filter((node) => node.team === TEAM.RED && node.units >= 5);
     if (!redTowers.length) return;
@@ -524,11 +642,18 @@
     state.routes.push({ from: source.id, to: target.id, team: TEAM.RED, nextSendAt: now + 350 });
   }
 
+  /**
+   * Change a tower's owner after an attack succeeds.
+   * The attacking group's surviving strength becomes the captured tower's
+   * new level. Routes whose source no longer belongs to their route owner are
+   * removed so a captured tower cannot keep sending the previous team's flow.
+   */
   function captureTower(tower, team, remainingUnits = 1) {
     const oldTeam = tower.team;
     tower.team = team;
-    tower.units = clamp(Math.floor(Number(remainingUnits) || 1), 1, 500);
-    tower.level = 1;
+    const capturedLevel = Rules.normalizeLevel(remainingUnits);
+    tower.units = capturedLevel;
+    tower.level = capturedLevel;
     tower.xp = 0;
     tower.relayPackets = [];
     tower.dispatchCursor = 0;
@@ -552,57 +677,61 @@
     if (!gameEnded) updateProfileFromState();
   }
 
-  function relayThroughMaxTower(tower, incomingFlight) {
-    if (tower.level < MAX_TOWER_LEVEL || tower.team !== incomingFlight.team) return false;
-
-    // Store arriving friendly troops as relay packets. They are not garrisoned
-    // and do not award XP: the next outgoing dispatch bundles them with the
-    // tower's own soldier(s), so one outgoing flight can carry two or more.
+  /**
+   * Store friendly soldiers received by a level-60 tower for forwarding.
+   * The visited list records towers this packet has already crossed; the relay
+   * rules use it to avoid sending the same packet around a circular route.
+   */
+  function queueRelayPacket(tower, incomingFlight, units) {
+    const packetUnits = Math.max(0, Math.floor(Number(units) || 0));
+    if (packetUnits <= 0) return;
     tower.relayPackets ||= [];
     const visited = [...new Set([...(incomingFlight.visited || [incomingFlight.from]).map(Number), tower.id])];
-    tower.relayPackets.push({
-      units: clamp(Math.floor(Number(incomingFlight.units) || 1), 1, 500),
-      visited: visited.slice(0, 20),
-    });
+    tower.relayPackets.push({ units: Math.min(500, packetUnits), visited: visited.slice(0, 20) });
+  }
+
+  /**
+   * Return true when an arriving friendly group has been queued by a level-60
+   * tower. Level 60 stays fixed; received soldiers become relay traffic.
+   */
+  function relayThroughMaxTower(tower, incomingFlight) {
+    if (tower.level < MAX_TOWER_LEVEL || tower.team !== incomingFlight.team) return false;
+    // Level 60 is a hard ceiling. Incoming friendly soldiers are buffered as
+    // flow and do not increase the tower's level beyond 60.
+    queueRelayPacket(tower, incomingFlight, incomingFlight.units);
     return true;
   }
 
-  function awardTowerXp(tower, amount, team) {
-    normalizedTowerProgress(tower);
-    if (tower.level >= MAX_TOWER_LEVEL) return;
-    const oldLevel = tower.level;
-    const progress = Rules.normalizeProgress(tower.level, tower.xp + Math.max(0, Math.floor(Number(amount) || 0)));
-    tower.level = progress.level;
-    tower.xp = progress.xp;
-    if (tower.level > oldLevel && team === TEAM.BLUE) {
-      showToast(`${tower.name} upgraded to level ${tower.level}.`);
-    }
-  }
-
+  /**
+   * Apply a travelling soldier group to the destination tower.
+   * Friendly arrivals reinforce the tower or enter its level-60 relay queue.
+   * Enemy arrivals reduce its strength or capture it when the attack is strong
+   * enough. This is where the pure combat rules from game-rules.js are applied.
+   */
   function resolveFlight(flight) {
     const target = nodeById(flight.to);
     if (!target) return;
     const arrivingUnits = clamp(Math.floor(Number(flight.units) || 1), 1, 500);
-    normalizedTowerProgress(target);
+    normalizeTowerLevel(target);
 
     if (target.team === flight.team) {
       if (relayThroughMaxTower(target, flight)) return;
-      const accepted = Math.min(arrivingUnits, Math.max(0, unitCap(target) - target.units));
-      if (accepted > 0) {
-        target.units += accepted;
-        awardTowerXp(target, accepted, flight.team);
+      const arrival = Rules.applyFriendlyArrival(target.level, arrivingUnits);
+      if (arrival.accepted > 0) setTowerLevel(target, arrival.level, flight.team);
+      // If this arrival takes the tower to level 60, excess troops become
+      // relay traffic immediately rather than pushing it above the hard cap.
+      if (arrival.relayUnits > 0 && target.level >= MAX_TOWER_LEVEL) {
+        queueRelayPacket(target, flight, arrival.relayUnits);
       }
       return;
     }
 
-    if (arrivingUnits >= target.units) {
-      const remainder = arrivingUnits - target.units;
-      captureTower(target, flight.team, remainder > 0 ? remainder : 1);
-    } else {
-      target.units -= arrivingUnits;
-    }
+    const attack = Rules.applyAttack(target.level, arrivingUnits);
+    if (attack.captured) captureTower(target, flight.team, attack.level);
+    else setTowerLevel(target, attack.level, target.team);
   }
 
+  /** Check whether all towers belong to one side and end the sector if so. */
   function checkEndCondition() {
     if (gameEnded) return;
     const blueCount = state.nodes.filter((node) => node.team === TEAM.BLUE).length;
@@ -610,6 +739,11 @@
     else if (blueCount === 0) finishGame(false);
   }
 
+  /**
+   * Freeze the match, update the player's record and show the result dialog.
+   * A victory unlocks the next campaign sector; a defeat records the loss and
+   * allows the player to retry the current sector.
+   */
   function finishGame(won) {
     if (gameEnded) return;
     gameEnded = true;
@@ -658,44 +792,57 @@
     $("resultModal").hidden = false;
   }
 
+  /**
+   * Advance one simulation frame (called about every 100 milliseconds).
+   *
+   * The order matters:
+   * 1. Normalize tower levels and remove invalid routes.
+   * 2. Grow owned towers that have no incoming or outgoing connection.
+   * 3. Plan each connected source's dispatch as a group, so every route sends
+   *    on the same beat and sending never spends the source tower's level.
+   * 4. Move flights and resolve any arrivals (including level-60 relays).
+   * 5. Let the rival AI make a move when its timer is ready.
+   * 6. Redraw the board and check the win/loss condition.
+   */
   function tick() {
     if (!state || paused || gameEnded) return;
     const now = Date.now();
     const dt = clamp(now - lastFrame, 30, 260);
     lastFrame = now;
 
-    // Enforce the cap at the simulation boundary too, so stale saves or old
-    // browser state can never make a tower display or behave above level 60.
+    // Enforce the hard cap and keep the visible strength equal to tower level.
     for (const tower of state.nodes) {
-      normalizedTowerProgress(tower);
+      normalizeTowerLevel(tower);
       tower.relayPackets ||= [];
     }
 
-    // Passive income: each owned tower generates units and gains XP up to 60.
-    for (const tower of state.nodes) {
-      if (tower.team === TEAM.NEUTRAL) continue;
-      const interval = productionMs(tower);
-      if (now - tower.lastProductionAt >= interval) {
-        const cycles = Math.min(3, Math.floor((now - tower.lastProductionAt) / interval));
-        tower.lastProductionAt += cycles * interval;
-        for (let i = 0; i < cycles; i += 1) {
-          if (tower.units < unitCap(tower)) {
-            tower.units += 1;
-            awardTowerXp(tower, 1, tower.team);
-          }
-        }
-      }
-    }
-
-    // Remove invalid links first, then dispatch per source tower. A level-20
-    // tower with two links can send to both destinations on the same beat;
-    // links no longer race each other for the source's last available unit.
+    // Remove invalid links before growth so a tower grows only when it has no
+    // active outgoing connection. Connected towers hold their level while
+    // generating one outbound soldier per route on each dispatch beat.
     state.routes = state.routes.filter((route) => {
       const source = nodeById(route.from);
       const target = nodeById(route.to);
       return Boolean(source && target && source.team === route.team && edgeExists(source.id, target.id));
     });
 
+    // Unconnected owned towers grow by one level per production tick. A
+    // connected tower does not gain passive levels; incoming friendly troops
+    // are the only way it grows while connected. Level 60 never grows further.
+    for (const tower of state.nodes) {
+      if (tower.team === TEAM.NEUTRAL) continue;
+      if (!Rules.shouldGrowIdleTower(tower.level, hasAnyConnection(tower))) {
+        tower.lastProductionAt = now;
+        continue;
+      }
+      const interval = productionMs(tower);
+      if (now - tower.lastProductionAt >= interval) {
+        const cycles = Math.min(3, Math.floor((now - tower.lastProductionAt) / interval));
+        tower.lastProductionAt += cycles * interval;
+        setTowerLevel(tower, Rules.growIdleLevel(tower.level, cycles), tower.team);
+      }
+    }
+
+    // Each connected tower sends one generated soldier on every route per beat.
     const sourceGroups = new Map();
     for (const route of state.routes) {
       const key = `${route.team}:${route.from}`;
@@ -707,7 +854,6 @@
       if (!source) continue;
       const plan = Rules.planDispatch({
         sourceId: source.id,
-        sourceUnits: source.units,
         relayPackets: source.level >= MAX_TOWER_LEVEL ? (source.relayPackets || []) : [],
         routes: routes.map((route) => ({ to: route.to, nextSendAt: route.nextSendAt })),
         cursor: source.dispatchCursor || 0,
@@ -715,8 +861,10 @@
         intervalMs: sendMs(source),
       });
       if (!plan) continue;
-      source.units = plan.unitsLeft;
-      source.relayPackets = source.level >= MAX_TOWER_LEVEL ? plan.relayPacketsLeft : [];
+      // Dispatching does not consume level/strength; each active route gets a
+      // generated soldier while the source retains its current level.
+      source.units = source.level;
+      source.relayPackets = source.level >= MAX_TOWER_LEVEL ? plan.relayPacketsLeft : (source.relayPackets || []);
       source.dispatchCursor = plan.nextCursor;
       routes.forEach((route) => { route.nextSendAt = plan.nextSendAt; });
       for (const dispatch of plan.dispatches) {
@@ -768,6 +916,7 @@
       '<path d="M0 310 H1000" stroke="#28466c" stroke-width="1" opacity=".08" stroke-dasharray="2 14"/>';
   }
 
+  /** Redraw the SVG layers, statistics, and selected-tower information. */
   function render() {
     if (!state) return;
     const selected = selectedNodeId;
@@ -808,7 +957,7 @@
       const isConnectTarget = Boolean(selectedTower && tower.id !== selected && edgeExists(selectedTower.id, tower.id) && (selectedHasSpace || existingLink));
       const radius = 27 + Math.min(tower.level - 1, 7) * 1.4;
       const halo = radius + 17;
-      return `<g class="tower-group ${cls}${isSelected ? " selected" : ""}${isConnectTarget ? " connect-target" : ""}" data-node="${tower.id}" tabindex="0" role="button" aria-label="${tower.name}, ${tower.units} units, ${ownerLabel(tower.team)}">
+      return `<g class="tower-group ${cls}${isSelected ? " selected" : ""}${isConnectTarget ? " connect-target" : ""}" data-node="${tower.id}" tabindex="0" role="button" aria-label="${tower.name}, level ${tower.level}, ${ownerLabel(tower.team)}">
         <circle class="tower-halo" cx="${tower.x}" cy="${tower.y}" r="${halo}"/>
         <circle class="tower-ring" cx="${tower.x}" cy="${tower.y}" r="${radius + 7}"/>
         <circle class="tower-core" cx="${tower.x}" cy="${tower.y}" r="${radius}"/>
@@ -824,6 +973,7 @@
     updateTowerDetail();
   }
 
+  /** Refresh the summary statistics shown beside/below the map. */
   function updateHud() {
     const blue = state.nodes.filter((node) => node.team === TEAM.BLUE);
     $("ownedCount").textContent = String(blue.length);
@@ -837,6 +987,7 @@
     $("arenaStatus").textContent = paused ? "BATTLE PAUSED" : "BATTLE IN PROGRESS";
   }
 
+  /** Show the selected tower's owner, level, production and link capacity. */
   function updateTowerDetail() {
     const tower = inspectedNodeId === null ? null : nodeById(inspectedNodeId);
     if (!tower) {
@@ -851,24 +1002,32 @@
     $("detailOwner").style.color = tower.team === TEAM.BLUE ? "#5ebfff" : tower.team === TEAM.RED ? "#ff8799" : "#9aaac3";
     $("detailIcon").textContent = tower.team === TEAM.BLUE ? "⌂" : tower.team === TEAM.RED ? "◆" : "◇";
     $("detailLevel").textContent = `LV. ${tower.level}`;
-    $("detailUnits").textContent = fmt(tower.units);
-    $("detailRate").textContent = tower.team === TEAM.NEUTRAL ? "—" : `${(1000 / productionMs(tower)).toFixed(1)} / sec`;
+    $("detailUnits").textContent = `${tower.level} / ${MAX_TOWER_LEVEL}`;
     const linksUsed = outgoingRoutes(tower, tower.team).length;
+    const linked = hasAnyConnection(tower);
+    const intervalSeconds = (sendMs(tower) / 1000).toFixed(1);
+    $("detailRate").textContent = tower.team === TEAM.NEUTRAL
+      ? "—"
+      : tower.level >= MAX_TOWER_LEVEL
+        ? (linksUsed > 0 ? `${linksUsed} + relay / ${intervalSeconds}s` : "MAX · RELAY")
+        : linksUsed > 0
+          ? `1 / ${intervalSeconds}s per link`
+          : linked
+            ? "Grows on friendly arrivals"
+            : `1 level / ${(productionMs(tower) / 1000).toFixed(1)}s`;
     const linkLimit = maxOutgoingLinks(tower);
     $("detailLinks").textContent = `${linksUsed} / ${linkLimit}`;
-    const xp = tower.level >= MAX_TOWER_LEVEL ? 10 : tower.xp % 10;
-    $("upgradeText").textContent = tower.level >= MAX_TOWER_LEVEL ? "MAX LEVEL" : `${xp} / 10`;
-    $("upgradeBar").style.width = `${tower.level >= MAX_TOWER_LEVEL ? 100 : xp * 10}%`;
+    $("upgradeText").textContent = tower.level >= MAX_TOWER_LEVEL ? "MAX LEVEL" : `${tower.level} / ${MAX_TOWER_LEVEL}`;
+    $("upgradeBar").style.width = `${(tower.level / MAX_TOWER_LEVEL) * 100}%`;
     const relayCount = (tower.relayPackets || []).reduce((sum, packet) => sum + (packet.units || 1), 0);
     $("upgradeHint").textContent = tower.level >= MAX_TOWER_LEVEL
-      ? `MAX LEVEL · RELAY · own soldiers and arriving friendly units are sent onward together. Buffered: ${relayCount}.`
-      : tower.level >= 30
-        ? "Level 30+: up to 3 outgoing links. Level 60 unlocks pass-through relaying."
-        : tower.level >= 20
-          ? "Level 20+: up to 2 outgoing links. Level 30 unlocks a third."
-          : "Every 10 generated or received friendly units adds a level. Level 20 unlocks a second link.";
+      ? `MAX LEVEL · RELAY · each route gets its own soldier plus incoming friendly soldiers. Buffered: ${relayCount}.`
+      : linked
+        ? "Connected towers hold their level. Outgoing links send one soldier per route each tick; friendly arrivals raise the level."
+        : "Unconnected towers gain one level each growth tick. Level 20 unlocks a second link; level 30 unlocks a third.";
   }
 
+  /** Pause or resume the simulation without losing the current board. */
   function togglePause() {
     if (!state || gameEnded) return;
     paused = !paused;
@@ -881,6 +1040,10 @@
     render();
   }
 
+  /**
+   * Replace the current match with a fresh copy of the same campaign sector.
+   * The active board is reset, but player profile and campaign score remain.
+   */
   function restartCurrentLevel(requireConfirmation = true) {
     if (!state || !player || !profile) return;
     if (requireConfirmation && !window.confirm("Restart this level? The current battle will be replaced, but your profile and campaign score will be kept.")) return;
@@ -958,6 +1121,7 @@
     showScreen("welcome");
   }
 
+  /** Connect page buttons, keyboard actions, touch input and save-on-exit. */
   function wireEvents() {
     $("loginForm").addEventListener("submit", (event) => {
       event.preventDefault();
@@ -1021,6 +1185,7 @@
     });
   }
 
+  /** One-time browser startup: decorate the map, wire controls, show welcome. */
   function init() {
     svgDecor();
     wireEvents();

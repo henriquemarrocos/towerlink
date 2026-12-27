@@ -1,107 +1,139 @@
-# Towerlink
+# Towerlink — browser strategy game
 
-A small, mobile-friendly browser strategy game inspired by the tower-linking and territory-capture mechanics described in the project brief. It is an original implementation with its own name, UI and campaign maps.
+Towerlink is a small, mobile-friendly strategy game that runs in a web browser. The player connects towers, sends soldiers along one-way routes, captures neutral and rival towers, and works through a six-sector campaign.
 
-## What is included
+This project is intended to be understandable and maintainable by someone who is not a professional developer. The Python backend (`app/main.py`) contains detailed explanations, and the `docs/` folder includes plain-English guides to the code and rules.
 
-- **Browser game:** responsive layout for desktop, tablet and mobile browsers.
-- **Tower linking:** select a blue tower, then tap one of its highlighted, connected neighbours to establish an automatic one-way unit route. A tower can maintain 1 outgoing link before level 20, 2 from level 20, and 3 from level 30. After a link is made, the source stays selected so you can immediately add a second or third neighbouring link. Select a blue route line to disconnect it.
-- **Capture and upgrade:** units travel along routes. Reduce a neutral or rival tower's garrison to zero to capture it. Owned towers produce units automatically and gain a level for every 10 generated or friendly reinforcing units. Levels improve production speed and garrison capacity. Level and XP are hard-capped at level 60 (590 XP), including when older saved data is restored.
-- **Level-60 relay towers:** friendly soldiers arriving at a level-60 tower are queued as relay traffic rather than added to its garrison or XP. On its next outgoing dispatch, the tower bundles the queued soldiers with its own soldier(s), so one outgoing flight can carry two or more. Packets are forwarded through an outgoing link that does not revisit a tower already in their path; if no safe outgoing link exists yet, they wait in the relay queue. The tower continues producing and sending its own soldiers.
-- **Opponent AI:** rival towers expand along connected edges and attack the player's network.
-- **Six-level campaign:** each sector introduces a larger network and stronger opposition.
-- **Player profiles:** enter a name to create a profile, or enter the same name to load it again.
-- **Persistent progress:** the SQLite database stores scores, wins, losses, unlocked level and an in-progress game state. The active board, units, routes, travelling units and queued level-60 relay packets are saved periodically so a player can resume the same sector.
-- **Synchronized multi-link dispatch:** each source tower plans its outgoing links as a group. A level-20 tower with enough soldiers sends one soldier along each of its two routes on the same dispatch beat instead of allowing the first route to consume the stock before the second route is processed.
-- **Local deployment:** Docker Compose runs the game and stores the database in a named Docker volume.
+## Start here
 
-## Run with Docker Compose
+**You do not need to edit code to play the game.** The easiest way to run it is with Docker Desktop.
 
-1. Install Docker Desktop (or Docker Engine with the Compose plugin).
-2. Open a terminal in this folder.
-3. Start the game:
+1. Install and open Docker Desktop.
+2. Extract the Towerlink ZIP file.
+3. Open a terminal/command prompt in the extracted `Towerlink` folder (the folder containing `docker-compose.yml`).
+4. Run:
 
    ```bash
    docker compose up --build -d
    ```
 
-4. Open [http://localhost:8080](http://localhost:8080) in a browser.
-5. Enter a player name. Use the same name next time to load that profile.
+5. Open [http://localhost:8080](http://localhost:8080) in your browser.
+6. Enter a player name. Use the same name when you return to load the saved profile.
 
-To stop the game:
+To stop the game, run this from the same folder:
 
 ```bash
 docker compose down
 ```
 
-Your SQLite database remains in the `towerlink_data` Docker volume. To remove the game and **all saved player data**, run:
+**Important:** Do not add `-v` to that command unless you intentionally want to erase the saved player database. `docker compose down -v` deletes the Docker volume containing player profiles, scores and saved games.
 
-```bash
-docker compose down -v
+## Documentation for non-developers
+
+The most useful guides are:
+
+1. [Project guide — where everything lives](docs/PROJECT_GUIDE.md)
+2. [Understanding `main.py` — detailed beginner walkthrough](docs/MAIN_PY_GUIDE.md)
+3. [Game rules — tower growth, connections, sending and level-60 relays](docs/GAME_RULES.md)
+4. [API reference — server URLs and examples](docs/API_REFERENCE.md)
+
+The file `app/main.py` also contains extensive inline comments and Python docstrings. In particular, the comments explain what each group of functions does, what the database columns mean, how saves are handled, and what each API endpoint is for.
+
+## What is in the game
+
+- Responsive browser interface for desktop, tablet and mobile.
+- Six campaign sectors.
+- Blue player versus a basic red AI opponent.
+- Player profiles, scores, wins/losses and saved campaign position.
+- Automatic periodic saves of the active board so a player can resume a sector.
+- Restart control to reset the current sector without deleting the profile or campaign score.
+
+### Current tower rules
+
+| Rule | Behaviour |
+|---|---|
+| Tower level | Is also its strength; sending soldiers does not reduce it. |
+| Maximum level | 60. Levels cannot exceed this cap. |
+| Unconnected owned tower | Gains one level per growth interval until level 60. |
+| Connected tower | Does not passively grow; friendly arrivals can increase its level. |
+| Outgoing links | 1 below level 20, 2 from level 20, 3 from level 30. |
+| Dispatch | One generated soldier per active outgoing route on the same dispatch beat. |
+| Level-60 tower | Stops growing, creates its own outgoing soldiers and forwards friendly soldiers it receives. |
+| Enemy attack | Reduces the tower's strength or captures it if the attack is strong enough. |
+
+For the complete explanation, including examples of relay packets and one-way routes, see [GAME_RULES.md](docs/GAME_RULES.md).
+
+## Project folder map
+
+```text
+Towerlink/
+├── app/
+│   ├── main.py                 # Python web server, API and SQLite save/load
+│   └── static/
+│       ├── index.html          # Browser page structure
+│       ├── styles.css          # Visual appearance and mobile layout
+│       ├── game-rules.js       # Testable tower and dispatch rule functions
+│       └── game.js             # Campaign, game loop, AI, interaction and drawing
+├── tests/
+│   └── game-rules.test.cjs     # Automated checks for important game rules
+├── docs/
+│   ├── PROJECT_GUIDE.md        # Beginner-friendly map of the project
+│   ├── MAIN_PY_GUIDE.md        # Detailed explanation of app/main.py
+│   ├── GAME_RULES.md           # Current gameplay rules
+│   └── API_REFERENCE.md        # API URLs and example calls
+├── data/                       # Local database folder when not using Docker
+├── Dockerfile                  # Instructions for building the app container
+├── docker-compose.yml          # Starts the app and keeps the database volume
+└── requirements.txt            # Python packages used by the server
 ```
 
-## Run without Docker (optional)
+## Saving and database location
 
-Requires Python 3.12 or newer.
+When running in Docker, the database is stored inside the container at `/data/towerlink.sqlite3`. The `/data` folder is connected to a named Docker volume, so player data survives normal container restarts and rebuilding the application image.
+
+The default volume name in this package is `towerlink-v3_towerlink_data` so an existing v3/v4 installation using the supplied configuration can continue using that volume. If your previous installation used a different volume name, set it in a `.env` file next to `docker-compose.yml`:
+
+```text
+TOWERLINK_DATA_VOLUME=your_existing_volume_name
+```
+
+When upgrading from an earlier project folder, stop the old stack with `docker compose down` (without `-v`) before starting the new folder. Do not delete the volume if you want to keep your saved players.
+
+## Optional: run without Docker
+
+This is only needed if you want to run the Python server directly. It requires Python 3.12 or newer.
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate        # Windows PowerShell: .venv\\Scripts\\Activate.ps1
+source .venv/bin/activate        # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 DATABASE_PATH=./data/towerlink.sqlite3 uvicorn app.main:app --reload
 ```
 
 Then open [http://localhost:8000](http://localhost:8000).
 
-## How to play
+## Run the gameplay rule tests (optional)
 
-1. Tap/click a blue tower to select it. Its valid neighbouring towers glow.
-2. Tap/click a glowing neighbour to create an outgoing link. You can keep adding links up to the tower's current limit.
-3. Your tower sends units automatically along each active link. A tower has 1 outgoing link before level 20, 2 from level 20, and 3 from level 30.
-4. Reduce a neutral or red tower's units to zero to capture it.
-5. Capture every tower in the sector to win and unlock the next one.
-6. Every 10 generated or friendly received units adds a level. Tower level and XP stop at level 60. A level-60 tower queues incoming friendly units and bundles them with its own soldiers on the next outgoing dispatch.
-7. Use the **Restart** control to reset the current sector. Your player profile and campaign score are kept.
-
-A blue link can be disconnected by clicking/tapping the link line. The selected source remains active after a successful link so you can add another neighbouring destination immediately. Tap the selected source again to deselect, or tap a different blue tower to switch sources.
-
-## Data and profile notes
-
-- The database file is `/data/towerlink.sqlite3` inside the container. Compose persists `/data` in the `towerlink_data` named volume.
-- Player names are profile identifiers, not passwords. This is intended for a locally hosted game or trusted small group; it does not implement accounts, authentication or online matchmaking.
-- The API is served by the same FastAPI process as the game: `/api/health`, `POST /api/players`, `GET /api/players/{name}`, `GET/PUT /api/players/{name}/progress` and `GET /api/leaderboard`.
-
-## Project structure
-
-```text
-towerlink/
-├── app/
-│   ├── main.py              # FastAPI API and SQLite persistence
-│   └── static/
-│       ├── index.html       # Game UI
-│       ├── styles.css       # Responsive visual design
-│       ├── game-rules.js    # Tower caps, link capacity and dispatch planning
-│       └── game.js          # Campaign, tower simulation and client logic
-├── tests/
-│   └── game-rules.test.cjs  # Deterministic gameplay regression tests
-├── data/                    # Local-run database folder (Docker uses a named volume)
-├── Dockerfile
-├── docker-compose.yml
-└── requirements.txt
-```
-
-## Run the gameplay regression tests
-
-The deterministic game-rule tests use Node.js and its built-in test runner:
+The tests use Node.js and its built-in test runner. From the project folder:
 
 ```bash
 node --test tests/game-rules.test.cjs
 ```
 
-They cover the level-60 cap, level-20/30 link limits, simultaneous dispatch over multiple links, level-60 relay bundling, and protection against relay loops.
+They check the level-60 cap, idle tower growth, friendly reinforcements, enemy attacks, link limits, simultaneous dispatch, level-60 relay behaviour and prevention of circular relay traffic.
 
-## Known MVP limitations
+## Important limitations
 
-- Single-player campaign against a basic AI; there is no online multiplayer or real-time networking.
-- Profiles are name-based and have no password protection.
-- The game is a playable MVP rather than a finished commercial release. The updated level-20 two-link interaction and level-60 relay bundle were exercised in a mobile-sized Chromium touch test; testing on physical devices and further balance tuning are still recommended.
+- This is a single-player game against a basic AI. It does not include online multiplayer.
+- Player names are profile identifiers, not secure accounts. There are no passwords or user permissions. Keep the app on your own computer or a trusted private network unless authentication is added.
+- The game is a playable MVP. Testing on different physical phones and further AI/game-balance tuning are still recommended.
+
+## Troubleshooting
+
+**The browser cannot open `localhost:8080`.** Make sure Docker Desktop is running, then run `docker compose ps` in the project folder. The Towerlink service should show as running. You can inspect messages with `docker compose logs -f`.
+
+**The game starts but saved profiles are missing.** You may be using a different Docker volume from the previous installation. Check the `TOWERLINK_DATA_VOLUME` value in `.env`. Do not delete old volumes while trying to find the right one.
+
+**The server reports that port 8080 is already in use.** Another application may already be using that port. Stop the other application, or change the left side of the port mapping in `docker-compose.yml` (for example, change `8080:8000` to `8081:8000`) and then open `http://localhost:8081`.
+
+**You want to inspect the backend API.** With the server running, open [http://localhost:8080/docs](http://localhost:8080/docs). For a plain-English explanation, read [MAIN_PY_GUIDE.md](docs/MAIN_PY_GUIDE.md).

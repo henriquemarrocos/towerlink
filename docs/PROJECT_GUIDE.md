@@ -1,0 +1,95 @@
+# Towerlink project guide
+
+This document is for someone who wants to run, understand and maintain Towerlink without being a software developer.
+
+## What runs where?
+
+Towerlink is made from two main parts:
+
+- **Browser side:** the game screen, towers, soldiers, AI and rules run in the web browser using JavaScript.
+- **Server side:** a small Python/FastAPI service sends the browser files and stores player records in SQLite.
+
+Docker Compose starts the server in a container and keeps the database in a persistent named volume.
+
+## Project folder map
+
+```text
+Towerlink/
+│
+├── app/
+│   ├── main.py                 Python server, API and SQLite save/load
+│   ├── __init__.py             Marks app/ as a Python package
+│   └── static/
+│       ├── index.html          Page layout and button/element structure
+│       ├── styles.css         Colours, layout, animation and mobile styling
+│       ├── game-rules.js       Small, testable tower/game rule functions
+│       └── game.js             Campaign, AI, game loop, controls and rendering
+│
+├── tests/
+│   └── game-rules.test.cjs     Automated checks for key game rules
+│
+├── docs/
+│   ├── MAIN_PY_GUIDE.md        Detailed beginner's guide to main.py
+│   ├── GAME_RULES.md           Tower growth, links, combat and relay rules
+│   ├── API_REFERENCE.md        Server URLs and example requests
+│   └── PROJECT_GUIDE.md        This overview
+│
+├── data/                       Database folder for running without Docker
+├── Dockerfile                  Instructions to build the game container
+├── docker-compose.yml          Port, restart policy and persistent database volume
+├── requirements.txt            Python packages needed by the server
+└── README.md                   Quick start and common commands
+```
+
+## Which file should I edit?
+
+- A tower rule is wrong: start with `app/static/game-rules.js` and its tests.
+- A rule seems correct but behaves incorrectly in a match: inspect the simulation in `app/static/game.js`, especially `tick()`, `resolveFlight()` and `connectTowers()`.
+- A player profile or save is not working: start with `app/main.py` and `docs/MAIN_PY_GUIDE.md`.
+- A button or label is missing: `app/static/index.html` defines the page structure; `game.js` wires up its behaviour.
+- The page looks wrong on a phone: start with `app/static/styles.css`.
+- The container will not start: check `Dockerfile`, `docker-compose.yml` and the troubleshooting section in `README.md`.
+
+## Important game terms
+
+| Term | Meaning |
+|---|---|
+| Tower | A point on the map owned by blue, red or nobody (neutral). |
+| Level / strength | The same value. Sending soldiers does not reduce it. Maximum is 60. |
+| Edge | A possible map connection between two neighbouring towers. |
+| Route / link | An active one-way connection from a source tower to a destination tower. |
+| Flight | A group of soldiers currently travelling along a route. |
+| Relay packet | Friendly soldiers waiting inside a level-60 tower to be forwarded. |
+| Tick | One small step of the simulation. The browser calls the simulation roughly ten times per second. |
+| Dispatch beat | The timed moment when a connected tower sends one newly generated soldier on each of its outgoing routes. |
+
+For exact gameplay behaviour, read [GAME_RULES.md](GAME_RULES.md).
+
+## How a save works
+
+1. The player enters a name.
+2. `game.js` asks `main.py` to create or load that profile.
+3. The server returns the stored profile and any active game snapshot.
+4. The browser rebuilds the board from that snapshot, if one exists.
+5. While playing, the browser sends progress to the API periodically and when important events happen.
+6. SQLite stores the updated profile and active game in the Docker volume.
+
+The database is not part of the ZIP archive. It lives in Docker's named volume so replacing the application files does not automatically replace player data.
+
+## How to make a safe change
+
+1. Make a copy of the project folder or ZIP before editing.
+2. Identify the file responsible for the change using the table above.
+3. For a game-rule change, update or add a test in `tests/game-rules.test.cjs`.
+4. Run the tests with `node --test tests/game-rules.test.cjs`.
+5. Start the game and test it in a browser, including a narrow/mobile window.
+6. Keep a backup of the database before changing save formats or database columns.
+
+Avoid changing several unrelated files at once. If something breaks, that makes it much easier to identify which edit caused it.
+
+## Docker data warning
+
+- `docker compose down` stops and removes the app container but keeps the named database volume.
+- `docker compose down -v` also deletes the named volume and all player records in it.
+
+Do not use `-v` unless you intentionally want to erase the saved player data.

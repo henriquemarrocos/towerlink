@@ -1,3 +1,9 @@
+/*
+ * Towerlink visual styles.
+ * This file controls appearance only; game rules and interactions belong in
+ * game.js and game-rules.js. The main sections below style the welcome screen,
+ * arena/map, tower details, dialogs, and responsive mobile layout.
+ */
 :root {
   color-scheme: dark;
   --bg: #080e1d;
