@@ -4,6 +4,8 @@
 
   const $ = (id) => document.getElementById(id);
   const API = "/api";
+  const Rules = window.TowerlinkRules;
+  if (!Rules) throw new Error("Towerlink game rules did not load.");
   const TEAM = { BLUE: "blue", RED: "red", NEUTRAL: "neutral" };
   const LEVELS = [
     {
@@ -107,17 +109,17 @@
   function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
   function fmt(value) { return Math.max(0, Math.floor(value || 0)).toLocaleString(); }
   function levelConfig(level) { return LEVELS[clamp(level, 1, LEVELS.length) - 1]; }
-  const MAX_TOWER_LEVEL = 60;
-  function productionMs(tower) { return Math.max(520, 1450 - (tower.level - 1) * 15.75); }
-  function sendMs(tower) { return Math.max(560, 1180 - (tower.level - 1) * 10.5); }
-  function unitCap(tower) { return Math.min(500, 34 + (tower.level - 1) * 8); }
-  function levelFromXp(xp) { return clamp(1 + Math.floor(Math.max(0, xp || 0) / 10), 1, MAX_TOWER_LEVEL); }
-  function maxOutgoingLinks(tower) {
-    if (!tower) return 1;
-    if (tower.level >= 30) return 3;
-    if (tower.level >= 20) return 2;
-    return 1;
+  const MAX_TOWER_LEVEL = Rules.MAX_TOWER_LEVEL;
+  function normalizedTowerProgress(tower) {
+    const progress = Rules.normalizeProgress(tower.level, tower.xp);
+    tower.level = progress.level;
+    tower.xp = progress.xp;
+    return progress;
   }
+  function productionMs(tower) { const level = clamp(tower.level, 1, MAX_TOWER_LEVEL); return Math.max(520, 1450 - (level - 1) * 15.75); }
+  function sendMs(tower) { const level = clamp(tower.level, 1, MAX_TOWER_LEVEL); return Math.max(560, 1180 - (level - 1) * 10.5); }
+  function unitCap(tower) { const level = clamp(tower.level, 1, MAX_TOWER_LEVEL); return Math.min(500, 34 + (level - 1) * 8); }
+  function maxOutgoingLinks(tower) { return tower ? Rules.maxOutgoingLinks(tower.level) : 1; }
   function outgoingRoutes(tower, team = tower?.team) {
     if (!tower) return [];
     return state.routes.filter((route) => route.from === tower.id && route.team === team);
@@ -173,10 +175,10 @@
     const config = levelConfig(level);
     const now = Date.now();
     const nodes = config.nodes.map(([id, x, y, team, units, name]) => ({
-      id, x, y, team, units, name, level: 1, xp: 0, lastProductionAt: now,
+      id, x, y, team, units, name, level: 1, xp: 0, relayPackets: [], dispatchCursor: 0, lastProductionAt: now,
     }));
     return {
-      version: 2,
+      version: 3,
       level,
       nodes,
       edges: config.edges.map(([from, to]) => ({ from, to })),
@@ -190,6 +192,8 @@
     };
   }
 
+  function nodesExistInConfig(config, id) { return config.nodes.some(([nodeId]) => nodeId === Number(id)); }
+
   function restoreState(saved) {
     if (!saved || !Number.isInteger(saved.level) || saved.level < 1 || saved.level > LEVELS.length) return null;
     const config = levelConfig(saved.level);
@@ -199,22 +203,45 @@
     const nodes = config.nodes.map(([id, x, y, _team, _units, defaultName]) => {
       const old = byId.get(id);
       if (!old || ![TEAM.BLUE, TEAM.RED, TEAM.NEUTRAL].includes(old.team)) return null;
+      const progress = Rules.normalizeProgress(old.level, old.xp);
+      const relayPackets = Array.isArray(old.relayPackets)
+        ? old.relayPackets.slice(0, 100).map((packet) => ({
+            units: clamp(Math.floor(Number(packet.units) || 1), 1, 500),
+            visited: Array.isArray(packet.visited)
+              ? [...new Set(packet.visited.map(Number).filter((visitedId) => nodesExistInConfig(config, visitedId)).concat(id))].slice(0, 20)
+              : [id],
+          }))
+        : [];
       return {
         id, x, y, team: old.team,
         units: clamp(Number(old.units) || 0, 0, 500),
         name: defaultName,
-        level: clamp(Math.floor(Number(old.level) || 1), 1, MAX_TOWER_LEVEL),
-        xp: clamp(Math.max(Math.floor(Number(old.xp) || 0), (clamp(Math.floor(Number(old.level) || 1), 1, MAX_TOWER_LEVEL) - 1) * 10), 0, (MAX_TOWER_LEVEL - 1) * 10),
+        level: progress.level,
+        xp: progress.xp,
+        relayPackets: progress.level >= MAX_TOWER_LEVEL ? relayPackets : [],
+        dispatchCursor: Math.max(0, Math.floor(Number(old.dispatchCursor) || 0)),
         lastProductionAt: now - clamp(Number(old.prodElapsed) || 0, 0, 3000),
       };
     });
     if (nodes.some((node) => !node)) return null;
-    const routes = Array.isArray(saved.routes) ? saved.routes.slice(0, 60).map((route) => ({
+    const savedRoutes = Array.isArray(saved.routes) ? saved.routes.slice(0, 60).map((route) => ({
       from: Number(route.from), to: Number(route.to), team: route.team,
       nextSendAt: now + clamp(Number(route.cooldown) || 0, 0, 4000),
-    })).filter((route) => nodes.some((n) => n.id === route.from && n.team === route.team) && nodes.some((n) => n.id === route.to) && [TEAM.BLUE, TEAM.RED].includes(route.team)) : [];
+    })).filter((route) => nodes.some((n) => n.id === route.from && n.team === route.team)
+      && nodes.some((n) => n.id === route.to)
+      && config.edges.some(([a, b]) => (a === route.from && b === route.to) || (a === route.to && b === route.from))
+      && [TEAM.BLUE, TEAM.RED].includes(route.team)) : [];
+    const restoredLinkCounts = new Map();
+    const routes = savedRoutes.filter((route) => {
+      const source = nodes.find((node) => node.id === route.from);
+      const used = restoredLinkCounts.get(route.from) || 0;
+      if (!source || used >= Rules.maxOutgoingLinks(source.level)) return false;
+      restoredLinkCounts.set(route.from, used + 1);
+      return true;
+    });
     const flights = Array.isArray(saved.flights) ? saved.flights.slice(0, 100).map((flight) => ({
       from: Number(flight.from), to: Number(flight.to), team: flight.team,
+      units: clamp(Math.floor(Number(flight.units) || 1), 1, 500),
       progress: clamp(Number(flight.progress) || 0, 0, 0.99),
       durationMs: clamp(Number(flight.durationMs) || 1000, 600, 2400),
       visited: Array.isArray(flight.visited)
@@ -223,7 +250,7 @@
     })).filter((flight) => nodes.some((n) => n.id === flight.from) && nodes.some((n) => n.id === flight.to) && [TEAM.BLUE, TEAM.RED].includes(flight.team)) : [];
     const elapsedMs = clamp(Number(saved.elapsedMs) || 0, 0, 24 * 60 * 60 * 1000);
     return {
-      version: 2,
+      version: 3,
       level: saved.level,
       nodes,
       edges: config.edges.map(([from, to]) => ({ from, to })),
@@ -241,14 +268,15 @@
     if (!state || gameEnded) return null;
     const now = Date.now();
     return {
-      version: 2,
+      version: 3,
       level: state.level,
       score: state.score,
       levelStartScore: state.levelStartScore,
       elapsedMs: now - state.startedAt,
       nodes: state.nodes.map((node) => ({
         id: node.id, team: node.team, units: node.units, level: node.level,
-        xp: node.xp, prodElapsed: now - node.lastProductionAt,
+        xp: node.xp, relayPackets: node.relayPackets || [], dispatchCursor: node.dispatchCursor || 0,
+        prodElapsed: now - node.lastProductionAt,
       })),
       routes: state.routes.map((route) => ({
         from: route.from, to: route.to, team: route.team,
@@ -256,7 +284,7 @@
       })),
       flights: state.flights.map((flight) => ({
         from: flight.from, to: flight.to, team: flight.team,
-        progress: flight.progress, durationMs: flight.durationMs,
+        units: flight.units || 1, progress: flight.progress, durationMs: flight.durationMs,
         visited: Array.isArray(flight.visited) ? flight.visited.slice(0, 20) : [flight.from],
       })),
     };
@@ -389,7 +417,7 @@
     } else {
       const activeLinks = outgoingRoutes(from, TEAM.BLUE).length;
       const linkLimit = maxOutgoingLinks(from);
-      if (activeLinks >= linkLimit) {
+      if (!Rules.canAddLink(from.level, activeLinks)) {
         showToast(`${from.name} is at its ${linkLimit}-link limit. Upgrade to level 20 or 30 for more links.`);
         playTone(180, 0.08);
         return;
@@ -453,9 +481,25 @@
       selectedNodeId = null;
       inspectedNodeId = clicked.id;
       $("boardTip").textContent = "Tap a blue tower, then tap one of its glowing neighbours to link it.";
+    } else if (clicked.team === TEAM.BLUE && !edgeExists(selectedNodeId, clicked.id)) {
+      // Tapping a different friendly tower that is not a neighbour changes the
+      // source selection instead of leaving the player stuck on the old source.
+      selectedNodeId = clicked.id;
+      inspectedNodeId = clicked.id;
+      const limit = maxOutgoingLinks(clicked);
+      const used = outgoingRoutes(clicked, TEAM.BLUE).length;
+      $("boardTip").textContent = `Choose a glowing neighbour. ${used}/${limit} outgoing links used.`;
+      showToast(`Selected ${clicked.name}: ${limit - used} outgoing link${limit - used === 1 ? "" : "s"} available.`);
     } else {
       connectTowers(selectedNodeId, clicked.id);
-      $("boardTip").textContent = "Tap a blue tower, then a glowing neighbour. Tap a blue link to disconnect it.";
+      const source = nodeById(selectedNodeId);
+      if (source && source.team === TEAM.BLUE) {
+        const used = outgoingRoutes(source, TEAM.BLUE).length;
+        const limit = maxOutgoingLinks(source);
+        $("boardTip").textContent = `${source.name}: ${used}/${limit} outgoing links used. Tap another glowing neighbour to add a link; tap the source again to deselect.`;
+      } else {
+        $("boardTip").textContent = "Tap a blue tower, then tap one of its glowing neighbours to link it.";
+      }
     }
     render();
   }
@@ -480,12 +524,14 @@
     state.routes.push({ from: source.id, to: target.id, team: TEAM.RED, nextSendAt: now + 350 });
   }
 
-  function captureTower(tower, team) {
+  function captureTower(tower, team, remainingUnits = 1) {
     const oldTeam = tower.team;
     tower.team = team;
-    tower.units = 1;
+    tower.units = clamp(Math.floor(Number(remainingUnits) || 1), 1, 500);
     tower.level = 1;
     tower.xp = 0;
+    tower.relayPackets = [];
+    tower.dispatchCursor = 0;
     tower.lastProductionAt = Date.now();
     if (team === TEAM.BLUE) {
       const points = oldTeam === TEAM.RED ? 100 : 50;
@@ -509,56 +555,51 @@
   function relayThroughMaxTower(tower, incomingFlight) {
     if (tower.level < MAX_TOWER_LEVEL || tower.team !== incomingFlight.team) return false;
 
-    // A level-60 tower forwards arriving units instead of storing them. Avoid
-    // immediately bouncing a unit back to the tower it just came from.
-    const visited = new Set([...(incomingFlight.visited || [incomingFlight.from]), tower.id]);
-    const candidates = outgoingRoutes(tower, incomingFlight.team)
-      .filter((route) => !visited.has(route.to));
-    if (!candidates.length) return false;
-
-    // Spread relayed traffic across the least-busy outgoing link.
-    candidates.sort((a, b) => {
-      const loadA = state.flights.filter((flight) => flight.from === a.from && flight.to === a.to && flight.team === a.team).length;
-      const loadB = state.flights.filter((flight) => flight.from === b.from && flight.to === b.to && flight.team === b.team).length;
-      return loadA - loadB || a.nextSendAt - b.nextSendAt || a.to - b.to;
-    });
-    const route = candidates[0];
-    const next = nodeById(route.to);
-    if (!next) return false;
-    state.flights.push({
-      from: tower.id,
-      to: next.id,
-      team: incomingFlight.team,
-      progress: 0,
-      durationMs: clamp(distance(tower, next) * 1.9, 700, 1900),
-      visited: [...visited],
+    // Store arriving friendly troops as relay packets. They are not garrisoned
+    // and do not award XP: the next outgoing dispatch bundles them with the
+    // tower's own soldier(s), so one outgoing flight can carry two or more.
+    tower.relayPackets ||= [];
+    const visited = [...new Set([...(incomingFlight.visited || [incomingFlight.from]).map(Number), tower.id])];
+    tower.relayPackets.push({
+      units: clamp(Math.floor(Number(incomingFlight.units) || 1), 1, 500),
+      visited: visited.slice(0, 20),
     });
     return true;
+  }
+
+  function awardTowerXp(tower, amount, team) {
+    normalizedTowerProgress(tower);
+    if (tower.level >= MAX_TOWER_LEVEL) return;
+    const oldLevel = tower.level;
+    const progress = Rules.normalizeProgress(tower.level, tower.xp + Math.max(0, Math.floor(Number(amount) || 0)));
+    tower.level = progress.level;
+    tower.xp = progress.xp;
+    if (tower.level > oldLevel && team === TEAM.BLUE) {
+      showToast(`${tower.name} upgraded to level ${tower.level}.`);
+    }
   }
 
   function resolveFlight(flight) {
     const target = nodeById(flight.to);
     if (!target) return;
+    const arrivingUnits = clamp(Math.floor(Number(flight.units) || 1), 1, 500);
+    normalizedTowerProgress(target);
+
     if (target.team === flight.team) {
       if (relayThroughMaxTower(target, flight)) return;
-      if (target.units < unitCap(target)) {
-        target.units += 1;
-        if (target.level < MAX_TOWER_LEVEL) {
-          target.xp = Math.min((MAX_TOWER_LEVEL - 1) * 10, target.xp + 1);
-          const upgradedLevel = levelFromXp(target.xp);
-          if (upgradedLevel > target.level) {
-            target.level = upgradedLevel;
-            if (flight.team === TEAM.BLUE) showToast(`${target.name} upgraded to level ${target.level}.`);
-          }
-        }
+      const accepted = Math.min(arrivingUnits, Math.max(0, unitCap(target) - target.units));
+      if (accepted > 0) {
+        target.units += accepted;
+        awardTowerXp(target, accepted, flight.team);
       }
       return;
     }
-    if (target.units > 0) {
-      target.units -= 1;
-      if (target.units <= 0) captureTower(target, flight.team);
+
+    if (arrivingUnits >= target.units) {
+      const remainder = arrivingUnits - target.units;
+      captureTower(target, flight.team, remainder > 0 ? remainder : 1);
     } else {
-      captureTower(target, flight.team);
+      target.units -= arrivingUnits;
     }
   }
 
@@ -623,7 +664,14 @@
     const dt = clamp(now - lastFrame, 30, 260);
     lastFrame = now;
 
-    // Passive income: each owned tower generates units and gains XP.
+    // Enforce the cap at the simulation boundary too, so stale saves or old
+    // browser state can never make a tower display or behave above level 60.
+    for (const tower of state.nodes) {
+      normalizedTowerProgress(tower);
+      tower.relayPackets ||= [];
+    }
+
+    // Passive income: each owned tower generates units and gains XP up to 60.
     for (const tower of state.nodes) {
       if (tower.team === TEAM.NEUTRAL) continue;
       const interval = productionMs(tower);
@@ -633,32 +681,56 @@
         for (let i = 0; i < cycles; i += 1) {
           if (tower.units < unitCap(tower)) {
             tower.units += 1;
-            if (tower.level < MAX_TOWER_LEVEL) {
-              tower.xp = Math.min((MAX_TOWER_LEVEL - 1) * 10, tower.xp + 1);
-            }
-            const newLevel = levelFromXp(tower.xp);
-            if (newLevel > tower.level) {
-              tower.level = newLevel;
-              if (tower.team === TEAM.BLUE) showToast(`${tower.name} upgraded to level ${tower.level}.`);
-            }
+            awardTowerXp(tower, 1, tower.team);
           }
         }
       }
     }
 
-    // Each active link dispatches one unit on its own cadence.
+    // Remove invalid links first, then dispatch per source tower. A level-20
+    // tower with two links can send to both destinations on the same beat;
+    // links no longer race each other for the source's last available unit.
     state.routes = state.routes.filter((route) => {
       const source = nodeById(route.from);
       const target = nodeById(route.to);
-      if (!source || !target || source.team !== route.team) return false;
-      if (source.units > 1 && now >= route.nextSendAt) {
-        source.units -= 1;
-        const distanceMs = clamp(distance(source, target) * 1.9, 700, 1900);
-        state.flights.push({ from: source.id, to: target.id, team: route.team, progress: 0, durationMs: distanceMs, visited: [source.id] });
-        route.nextSendAt = now + sendMs(source);
-      }
-      return true;
+      return Boolean(source && target && source.team === route.team && edgeExists(source.id, target.id));
     });
+
+    const sourceGroups = new Map();
+    for (const route of state.routes) {
+      const key = `${route.team}:${route.from}`;
+      if (!sourceGroups.has(key)) sourceGroups.set(key, []);
+      sourceGroups.get(key).push(route);
+    }
+    for (const routes of sourceGroups.values()) {
+      const source = nodeById(routes[0].from);
+      if (!source) continue;
+      const plan = Rules.planDispatch({
+        sourceId: source.id,
+        sourceUnits: source.units,
+        relayPackets: source.level >= MAX_TOWER_LEVEL ? (source.relayPackets || []) : [],
+        routes: routes.map((route) => ({ to: route.to, nextSendAt: route.nextSendAt })),
+        cursor: source.dispatchCursor || 0,
+        now,
+        intervalMs: sendMs(source),
+      });
+      if (!plan) continue;
+      source.units = plan.unitsLeft;
+      source.relayPackets = source.level >= MAX_TOWER_LEVEL ? plan.relayPacketsLeft : [];
+      source.dispatchCursor = plan.nextCursor;
+      routes.forEach((route) => { route.nextSendAt = plan.nextSendAt; });
+      for (const dispatch of plan.dispatches) {
+        const route = routes[dispatch.routeIndex];
+        const target = nodeById(route?.to);
+        if (!route || !target) continue;
+        const distanceMs = clamp(distance(source, target) * 1.9, 700, 1900);
+        state.flights.push({
+          from: source.id, to: target.id, team: route.team,
+          units: dispatch.units, progress: 0, durationMs: distanceMs,
+          visited: dispatch.visited,
+        });
+      }
+    }
 
     // Move this tick's flights. resolveFlight may enqueue a new relay flight,
     // so keep that new queue separate from the flights being advanced now.
@@ -724,7 +796,9 @@
       const x = a.x + (b.x - a.x) * flight.progress;
       const y = a.y + (b.y - a.y) * flight.progress;
       const cls = flight.team === TEAM.BLUE ? "blue" : "red";
-      return `<circle class="flight-dot ${cls}" data-flight-from="${flight.from}" data-flight-to="${flight.to}" data-flight-team="${flight.team}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5.2"/>`;
+      const count = Math.max(1, Math.floor(Number(flight.units) || 1));
+      const radius = 5.2 + Math.min(4, Math.sqrt(count - 1) * 1.1);
+      return `<g class="flight-packet"><circle class="flight-dot ${cls}" data-flight-from="${flight.from}" data-flight-to="${flight.to}" data-flight-team="${flight.team}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${radius.toFixed(1)}"><title>${count} soldier${count === 1 ? "" : "s"}</title></circle>${count > 1 ? `<text class="flight-count" x="${(x + radius + 4).toFixed(1)}" y="${(y - radius - 2).toFixed(1)}">×${count}</text>` : ""}</g>`;
     }).join("");
 
     $("towerLayer").innerHTML = state.nodes.map((tower) => {
@@ -785,8 +859,9 @@
     const xp = tower.level >= MAX_TOWER_LEVEL ? 10 : tower.xp % 10;
     $("upgradeText").textContent = tower.level >= MAX_TOWER_LEVEL ? "MAX LEVEL" : `${xp} / 10`;
     $("upgradeBar").style.width = `${tower.level >= MAX_TOWER_LEVEL ? 100 : xp * 10}%`;
+    const relayCount = (tower.relayPackets || []).reduce((sum, packet) => sum + (packet.units || 1), 0);
     $("upgradeHint").textContent = tower.level >= MAX_TOWER_LEVEL
-      ? "MAX LEVEL · PASS-THROUGH RELAY · incoming friendly units flow to another connected tower."
+      ? `MAX LEVEL · RELAY · own soldiers and arriving friendly units are sent onward together. Buffered: ${relayCount}.`
       : tower.level >= 30
         ? "Level 30+: up to 3 outgoing links. Level 60 unlocks pass-through relaying."
         : tower.level >= 20

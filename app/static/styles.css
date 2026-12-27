@@ -117,6 +117,7 @@ h1, h2, h3, p { margin-top: 0; }
 .tower-group.connect-target .tower-name { fill: #dff4ff; }
 .tower-hit { fill: transparent; pointer-events: all; cursor: pointer; }
 .flight-dot { stroke: #d9f3ff; stroke-width: 1.5; filter: url(#softGlow); }
+.flight-count { fill: #f4fbff; stroke: #081326; stroke-width: 2.5px; paint-order: stroke; font-family: "DM Sans"; font-size: 10px; font-weight: 900; pointer-events: none; }
 .flight-dot.blue { fill: #60c9ff; }
 .flight-dot.red { fill: #ff8395; }
 .board-overlay { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: rgba(4,10,21,.64); backdrop-filter: blur(5px); }

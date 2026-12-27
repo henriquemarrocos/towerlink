@@ -18,7 +18,7 @@ STATIC_DIR = BASE_DIR / "static"
 DB_PATH = Path(os.getenv("DATABASE_PATH", "./data/towerlink.sqlite3"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="Towerlink", version="1.0.0")
+app = FastAPI(title="Towerlink", version="0.3")
 
 
 def connect_db() -> sqlite3.Connection:
