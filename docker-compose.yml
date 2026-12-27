@@ -1,0 +1,14 @@
+services:
+  towerlink:
+    build: .
+    container_name: towerlink-game
+    ports:
+      - "8080:8000"
+    environment:
+      DATABASE_PATH: /data/towerlink.sqlite3
+    volumes:
+      - towerlink_data:/data
+    restart: unless-stopped
+
+volumes:
+  towerlink_data:

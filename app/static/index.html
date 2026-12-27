@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080e1d">
+  <meta name="description" content="Towerlink is a quick strategy game about connecting towers, sending units and conquering the map.">
+  <title>Towerlink — Connect. Grow. Conquer.</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Towerlink home">
+        <span class="brand-mark"><span></span><span></span><span></span></span>
+        <span>TOWER<span class="brand-accent">LINK</span></span>
+      </a>
+      <div class="topbar-right" id="topbarRight" hidden>
+        <div class="player-chip"><span class="player-dot"></span><span id="playerName">Player</span></div>
+        <button class="icon-button" id="soundButton" aria-label="Toggle sound" title="Toggle sound">♫</button>
+        <button class="text-button" id="switchPlayerButton">Switch player</button>
+      </div>
+    </header>
+
+    <section class="welcome-screen" id="welcomeScreen">
+      <div class="welcome-copy">
+        <div class="eyebrow"><span class="eyebrow-line"></span> REAL-TIME STRATEGY</div>
+        <h1>Connect your towers.<br><span>Conquer the map.</span></h1>
+        <p class="welcome-description">Build a network, send streams of units, capture neutral towers and outsmart the rival commander.</p>
+        <div class="feature-row">
+          <div class="feature"><span class="feature-icon">↗</span><span>Link towers</span></div>
+          <div class="feature"><span class="feature-icon">◈</span><span>Grow your power</span></div>
+          <div class="feature"><span class="feature-icon">✦</span><span>Win the map</span></div>
+        </div>
+      </div>
+      <div class="login-card">
+        <div class="login-card-top"><div class="mini-emblem">TL</div><span class="save-label"><span class="save-dot"></span> LOCAL SAVE</span></div>
+        <h2>Commander, identify yourself</h2>
+        <p>Your name is your profile. Your campaign and scores are saved on this server.</p>
+        <form id="loginForm">
+          <label for="playerInput">PLAYER NAME</label>
+          <input id="playerInput" name="playerName" type="text" minlength="2" maxlength="18" placeholder="e.g. NovaPilot" autocomplete="nickname" required>
+          <button class="primary-button" type="submit">Enter the arena <span>→</span></button>
+        </form>
+        <div class="login-hint" id="loginHint">Use the same name next time to continue your campaign.</div>
+        <div class="login-error" id="loginError" role="alert"></div>
+      </div>
+      <div class="welcome-orbit orbit-a"></div>
+      <div class="welcome-orbit orbit-b"></div>
+    </section>
+
+    <section class="game-screen" id="gameScreen" hidden>
+      <div class="game-heading">
+        <div>
+          <div class="eyebrow"><span class="eyebrow-line"></span> CAMPAIGN MODE</div>
+          <h1 id="levelTitle">The First Link</h1>
+          <p id="levelSubtitle">Capture every tower to win the sector.</p>
+        </div>
+        <div class="level-badge"><span>SECTOR</span><strong id="levelNumber">01</strong><small id="levelTotal">OF 06</small></div>
+      </div>
+
+      <div class="game-layout">
+        <section class="arena-card">
+          <div class="arena-topline">
+            <div class="arena-status"><span class="live-indicator"></span><span id="arenaStatus">BATTLE IN PROGRESS</span></div>
+            <div class="arena-tools"><span class="phase-label" id="phaseLabel">BALANCED</span><button class="tiny-button" id="pauseButton">Ⅱ <span>Pause</span></button></div>
+          </div>
+          <div class="board-wrap" id="boardWrap">
+            <svg id="gameBoard" viewBox="0 0 1000 620" role="img" aria-label="Strategy map showing connected towers">
+              <defs>
+                <pattern id="gridPattern" width="42" height="42" patternUnits="userSpaceOnUse">
+                  <path d="M 42 0 L 0 0 0 42" fill="none" stroke="#24334d" stroke-width="1" opacity=".35"/>
+                </pattern>
+                <radialGradient id="boardGlow">
+                  <stop offset="0%" stop-color="#172b50" stop-opacity=".55"/>
+                  <stop offset="100%" stop-color="#0b1427" stop-opacity="0"/>
+                </radialGradient>
+                <marker id="arrowBlue" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="none" stroke="#51b9ff" stroke-width="1.3"/></marker>
+                <marker id="arrowRed" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0 L6 3 L0 6" fill="none" stroke="#ff6c80" stroke-width="1.3"/></marker>
+                <filter id="softGlow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="7" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+              </defs>
+              <rect width="1000" height="620" fill="#0a1428"/>
+              <rect width="1000" height="620" fill="url(#gridPattern)"/>
+              <ellipse cx="500" cy="310" rx="470" ry="300" fill="url(#boardGlow)"/>
+              <g id="mapDecor"></g>
+              <g id="edgeLayer"></g>
+              <g id="routeLayer"></g>
+              <g id="flightLayer"></g>
+              <g id="towerLayer"></g>
+            </svg>
+            <div class="board-overlay" id="boardOverlay" hidden>
+              <div class="pause-card"><div class="pause-symbol">Ⅱ</div><h3>Game paused</h3><p>Your towers are holding position.</p><button class="primary-button" id="resumeButton">Resume battle <span>→</span></button></div>
+            </div>
+            <div class="toast" id="toast" aria-live="polite"></div>
+          </div>
+          <div class="arena-footer">
+            <div class="legend"><span><i class="legend-dot blue"></i>You</span><span><i class="legend-dot red"></i>Rival</span><span><i class="legend-dot neutral"></i>Neutral</span></div>
+            <div class="board-tip" id="boardTip">Tap a blue tower, then tap a linked tower to send units.</div>
+          </div>
+        </section>
+
+        <aside class="side-panel">
+          <div class="stats-grid">
+            <div class="stat-card"><span class="stat-label">YOUR TOWERS</span><strong id="ownedCount">1</strong><span class="stat-foot">of <b id="totalCount">5</b> towers</span></div>
+            <div class="stat-card"><span class="stat-label">TOTAL UNITS</span><strong id="unitCount">16</strong><span class="stat-foot">across your network</span></div>
+            <div class="stat-card score-card"><span class="stat-label">CAMPAIGN SCORE</span><strong id="scoreCount">0</strong><span class="stat-foot">best <b id="bestScore">0</b></span></div>
+            <div class="stat-card"><span class="stat-label">TOWERS TO GO</span><strong id="remainingCount">4</strong><span class="stat-foot">to control the sector</span></div>
+          </div>
+
+          <div class="tower-detail-card" id="towerDetailCard">
+            <div class="section-heading"><span>TOWER INTEL</span><span class="intel-dot"></span></div>
+            <div class="tower-empty" id="towerEmpty"><div class="empty-crosshair">⌖</div><p>Select one of your towers to inspect it and create a link.</p></div>
+            <div class="tower-detail" id="towerDetail" hidden>
+              <div class="detail-top"><div class="detail-icon" id="detailIcon">⌂</div><div><strong id="detailName">Relay One</strong><span id="detailOwner">BLUE CONTROL</span></div><span class="level-pill" id="detailLevel">LV. 1</span></div>
+              <div class="detail-metrics"><div><span>UNITS</span><strong id="detailUnits">16</strong></div><div><span>PRODUCTION</span><strong id="detailRate">1 / sec</strong></div><div><span>LINKS</span><strong id="detailLinks">0</strong></div></div>
+              <div class="upgrade-track"><div class="upgrade-track-head"><span>NEXT UPGRADE</span><b id="upgradeText">0 / 10</b></div><div class="upgrade-bar"><i id="upgradeBar"></i></div><small>Every 10 generated units upgrades the tower and improves its production.</small></div>
+            </div>
+          </div>
+
+          <div class="howto-card">
+            <div class="section-heading"><span>COMMAND GUIDE</span><span class="guide-tag">QUICK TIP</span></div>
+            <div class="guide-step"><span class="step-number">01</span><p><b>Select</b> a blue tower to begin a connection.</p></div>
+            <div class="guide-step"><span class="step-number">02</span><p><b>Connect</b> to a nearby tower. Units travel automatically.</p></div>
+            <div class="guide-step"><span class="step-number">03</span><p><b>Capture</b> it, then expand your network to every tower.</p></div>
+          </div>
+
+          <div class="profile-card">
+            <div><span class="section-heading">COMMANDER RECORD</span><strong id="recordWins">0 wins · 0 losses</strong></div>
+            <div class="record-medal">✦</div>
+          </div>
+        </aside>
+      </div>
+      <div class="mobile-actions"><button class="mobile-pause" id="mobilePauseButton">Ⅱ Pause</button><span>Tap tower → tap neighbour</span></div>
+    </section>
+
+    <section class="result-modal" id="resultModal" hidden>
+      <div class="result-card">
+        <div class="result-burst" id="resultBurst">✦</div>
+        <div class="eyebrow" id="resultEyebrow">SECTOR SECURED</div>
+        <h2 id="resultTitle">Victory!</h2>
+        <p id="resultMessage">Every tower is now under your control.</p>
+        <div class="result-stats"><div><span>SECTOR SCORE</span><strong id="resultScore">+250</strong></div><div><span>CAMPAIGN TOTAL</span><strong id="resultTotal">250</strong></div></div>
+        <button class="primary-button" id="resultButton">Next sector <span>→</span></button>
+        <button class="quiet-button" id="backToMenuButton">Back to command center</button>
+      </div>
+    </section>
+
+    <footer class="app-footer"><span>TOWERLINK <i>•</i> LOCAL CAMPAIGN</span><span>Progress saved to your local game server</span></footer>
+  </main>
+
+  <script src="/static/game.js" defer></script>
+</body>
+</html>
