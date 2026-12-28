@@ -1,0 +1,78 @@
+# Towerlink continuous-integration workflow.
+#
+# This workflow runs the project's existing automated tests. It does NOT
+# deploy the game, build/publish a Docker image, or access the live game DB.
+#
+# Cost-conscious choices:
+# - ubuntu-slim is GitHub's lower-cost 1-CPU Linux runner.
+# - One job runs all checks sequentially (no duplicate parallel runners).
+# - No artifact uploads, dependency caches, schedules, or build matrix.
+# - Path filters skip runs for documentation-only edits.
+
+name: Towerlink automated tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'tests/**'
+      - 'requirements.txt'
+      - '.github/workflows/**'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'tests/**'
+      - 'requirements.txt'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+# The workflow only needs to read the repository source code.
+permissions:
+  contents: read
+
+# If another run starts for the same branch or pull request, cancel the older
+# run rather than paying to finish tests for code that has already changed.
+concurrency:
+  group: towerlink-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Check Towerlink code and gameplay rules
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+
+    steps:
+      - name: Download the repository source code
+        uses: actions/checkout@v7
+
+      - name: Prepare Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Prepare Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install the Python packages used by Towerlink
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Check Python files for syntax errors
+        run: python -m compileall -q app
+
+      - name: Check browser JavaScript for syntax errors
+        run: |
+          node --check app/static/game-rules.js
+          node --check app/static/game.js
+
+      - name: Run the gameplay regression tests
+        run: node --test tests/game-rules.test.cjs
+
+      - name: Run the Python database and leaderboard tests
+        run: python -m unittest discover -s tests -p 'test_*.py'
