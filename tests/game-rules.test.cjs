@@ -51,6 +51,58 @@ test('enemy attacks reduce tower level and capture it when the attack meets its 
   assert.deepEqual(Rules.applyAttack(18, 23), { captured: true, level: 5 });
 });
 
+test('27 blue starting strength is split as 14 and 13 across two red towers', () => {
+  const startingTowers = [
+    { id: 0, team: 'blue', level: 27, units: 27 },
+    { id: 1, team: 'red', level: 16, units: 16 },
+    { id: 2, team: 'neutral', level: 10, units: 10 },
+    { id: 3, team: 'red', level: 23, units: 23 },
+  ];
+  const balanced = Rules.balanceStartingTeamStrength(startingTowers);
+  const redLevels = balanced.filter((tower) => tower.team === 'red').map((tower) => tower.level);
+
+  assert.deepEqual(redLevels, [14, 13]);
+  assert.equal(redLevels.reduce((sum, level) => sum + level, 0), 27);
+  assert.equal(balanced.find((tower) => tower.team === 'blue').level, 27);
+  assert.equal(balanced.find((tower) => tower.team === 'neutral').level, 10);
+  assert.deepEqual(startingTowers.filter((tower) => tower.team === 'red').map((tower) => tower.level), [16, 23]);
+});
+
+test('30 blue starting strength is split evenly across three red towers', () => {
+  const startingTowers = [
+    { id: 0, team: 'blue', level: 30 },
+    { id: 1, team: 'red', level: 17 },
+    { id: 2, team: 'red', level: 19 },
+    { id: 3, team: 'red', level: 24 },
+  ];
+  const balanced = Rules.balanceStartingTeamStrength(startingTowers);
+  const redLevels = balanced.filter((tower) => tower.team === 'red').map((tower) => tower.level);
+
+  assert.deepEqual(redLevels, [10, 10, 10]);
+  assert.equal(redLevels.reduce((sum, level) => sum + level, 0), 30);
+});
+
+test('starting strength can be distributed across more than one blue tower', () => {
+  const balanced = Rules.balanceStartingTeamStrength([
+    { id: 0, team: 'blue', level: 18 },
+    { id: 1, team: 'blue', level: 12 },
+    { id: 2, team: 'red', level: 1 },
+    { id: 3, team: 'red', level: 1 },
+  ]);
+  assert.deepEqual(balanced.filter((tower) => tower.team === 'red').map((tower) => tower.level), [15, 15]);
+});
+
+test('campaign applies starting-strength balancing only to levels 5 and 6', () => {
+  const gameSource = fs.readFileSync(path.join(__dirname, '../app/static/game.js'), 'utf8');
+  assert.equal((gameSource.match(/balanceRedStartToBlueStrength: true/g) || []).length, 2);
+  assert.match(gameSource, /config\.balanceRedStartToBlueStrength\s*\?\s*Rules\.balanceStartingTeamStrength/);
+  assert.match(gameSource, /\[7, 690, 185, "red", 14, "Forward Base"\]/);
+  assert.match(gameSource, /\[9, 890, 310, "red", 13, "Rival HQ"\]/);
+  assert.match(gameSource, /\[5, 430, 265, "red", 10, "Redoubt"\]/);
+  assert.match(gameSource, /\[9, 805, 260, "red", 10, "Fortress"\]/);
+  assert.match(gameSource, /\[10, 930, 465, "red", 10, "Rival HQ"\]/);
+});
+
 test('link capacity unlocks exactly at levels 20 and 30', () => {
   assert.equal(Rules.maxOutgoingLinks(19), 1);
   assert.equal(Rules.maxOutgoingLinks(20), 2);
@@ -60,6 +112,175 @@ test('link capacity unlocks exactly at levels 20 and 30', () => {
   assert.equal(Rules.canAddLink(20, 1), true);
   assert.equal(Rules.canAddLink(20, 2), false);
   assert.equal(Rules.canAddLink(30, 2), true);
+});
+
+test('AI fills the unused second route of a level-20 enemy tower', () => {
+  const planned = Rules.planAiConnections({
+    towers: [
+      { id: 1, team: 'red', level: 20 },
+      { id: 2, team: 'neutral', level: 8 },
+      { id: 3, team: 'blue', level: 12 },
+      { id: 4, team: 'blue', level: 7 },
+    ],
+    edges: [
+      { from: 1, to: 2 },
+      { from: 1, to: 3 },
+      { from: 1, to: 4 },
+    ],
+    routes: [{ from: 1, to: 2, team: 'red', nextSendAt: 10 }],
+    team: 'red',
+    now: 1000,
+  });
+
+  assert.equal(planned.length, 1);
+  assert.deepEqual(planned.map((route) => [route.from, route.to]), [[1, 4]]);
+  assert.equal(planned[0].nextSendAt, 1350);
+});
+
+test('AI fills both unused routes of a level-30 enemy tower', () => {
+  const planned = Rules.planAiConnections({
+    towers: [
+      { id: 1, team: 'red', level: 30 },
+      { id: 2, team: 'neutral', level: 8 },
+      { id: 3, team: 'blue', level: 15 },
+      { id: 4, team: 'blue', level: 6 },
+      { id: 5, team: 'neutral', level: 10 },
+    ],
+    edges: [
+      { from: 1, to: 2 },
+      { from: 1, to: 3 },
+      { from: 1, to: 4 },
+      { from: 1, to: 5 },
+    ],
+    routes: [{ from: 1, to: 2, team: 'red', nextSendAt: 10 }],
+    team: 'red',
+    now: 2000,
+  });
+
+  assert.equal(planned.length, 2);
+  assert.deepEqual(planned.map((route) => route.to), [4, 3]);
+  assert.equal(new Set(planned.map((route) => route.to)).size, 2);
+});
+
+test('AI plans connections for every eligible red tower in the same planning pass', () => {
+  const towers = [
+    { id: 1, team: 'red', level: 20 },
+    { id: 2, team: 'neutral', level: 8 },
+    { id: 3, team: 'blue', level: 9 },
+    { id: 10, team: 'red', level: 30 },
+    { id: 11, team: 'neutral', level: 7 },
+    { id: 12, team: 'blue', level: 8 },
+    { id: 13, team: 'neutral', level: 6 },
+  ];
+  const planned = Rules.planAiConnections({
+    towers,
+    edges: [
+      { from: 1, to: 2 }, { from: 1, to: 3 },
+      { from: 10, to: 11 }, { from: 10, to: 12 }, { from: 10, to: 13 },
+    ],
+    routes: [],
+    team: 'red',
+    now: 500,
+  });
+
+  assert.equal(planned.filter((route) => route.from === 1).length, 2);
+  assert.equal(planned.filter((route) => route.from === 10).length, 3);
+  assert.equal(planned.length, 5);
+});
+
+test('AI can use a friendly red tower as a support target when no enemy or neutral target is adjacent', () => {
+  const planned = Rules.planAiConnections({
+    towers: [
+      { id: 1, team: 'red', level: 20 },
+      { id: 2, team: 'red', level: 12 },
+    ],
+    edges: [{ from: 1, to: 2 }],
+    routes: [],
+    team: 'red',
+    now: 100,
+  });
+
+  assert.deepEqual(planned.map((route) => [route.from, route.to]), [[1, 2]]);
+});
+
+test('AI also uses a low-level red tower instead of leaving its first route unused', () => {
+  const planned = Rules.planAiConnections({
+    towers: [
+      { id: 1, team: 'red', level: 1 },
+      { id: 2, team: 'blue', level: 15 },
+    ],
+    edges: [{ from: 1, to: 2 }],
+    routes: [],
+    team: 'red',
+    now: 100,
+  });
+
+  assert.deepEqual(planned.map((route) => [route.from, route.to]), [[1, 2]]);
+});
+
+test('AI does not create a reverse same-team route on an already connected pair', () => {
+  const planned = Rules.planAiConnections({
+    towers: [
+      { id: 1, team: 'red', level: 20 },
+      { id: 2, team: 'red', level: 20 },
+      { id: 3, team: 'blue', level: 8 },
+    ],
+    edges: [{ from: 1, to: 2 }, { from: 1, to: 3 }],
+    routes: [{ from: 2, to: 1, team: 'red', nextSendAt: 10 }],
+    team: 'red',
+    now: 100,
+  });
+
+  assert.deepEqual(planned.map((route) => [route.from, route.to]), [[1, 3]]);
+});
+
+test('AI can create a red counterattack opposite an existing blue route', () => {
+  const planned = Rules.planAiConnections({
+    towers: [
+      { id: 1, team: 'red', level: 20 },
+      { id: 2, team: 'blue', level: 12 },
+      { id: 3, team: 'neutral', level: 8 },
+    ],
+    edges: [{ from: 1, to: 2 }, { from: 1, to: 3 }],
+    routes: [{ from: 2, to: 1, team: 'blue', nextSendAt: 10 }],
+    team: 'red',
+    now: 100,
+  });
+
+  assert.deepEqual(planned.map((route) => [route.from, route.to, route.team]), [
+    [1, 2, 'red'],
+    [1, 3, 'red'],
+  ]);
+});
+
+test('AI never plans more outgoing routes than the source tower has unlocked', () => {
+  const towers = [
+    { id: 1, team: 'red', level: 19 },
+    { id: 2, team: 'neutral', level: 1 },
+    { id: 3, team: 'neutral', level: 2 },
+    { id: 4, team: 'neutral', level: 3 },
+    { id: 5, team: 'neutral', level: 4 },
+  ];
+  const planned = Rules.planAiConnections({
+    towers,
+    edges: [
+      { from: 1, to: 2 }, { from: 1, to: 3 },
+      { from: 1, to: 4 }, { from: 1, to: 5 },
+    ],
+    routes: [],
+    team: 'red',
+    now: 100,
+  });
+
+  assert.equal(planned.length, 1);
+  assert.equal(planned.filter((route) => route.from === 1).length, Rules.maxOutgoingLinks(19));
+});
+
+test('live rival AI uses the shared planner and installs every planned route', () => {
+  const gameSource = fs.readFileSync(path.join(__dirname, '../app/static/game.js'), 'utf8');
+  assert.match(gameSource, /Rules\.planAiConnections\(/);
+  assert.match(gameSource, /for \(const route of plannedRoutes\)/);
+  assert.match(gameSource, /setLatestRoute\(route\)/);
 });
 
 test('connected level-20 tower dispatches one soldier on BOTH routes without consuming its level', () => {
@@ -245,7 +466,7 @@ test('a tower combines its own soldier and same-tick arrivals without carrying c
   assert.deepEqual(nextTick.map((flight) => flight.units), [3, 1]);
 });
 
-test('v4 saved level-60 backlog flights are reduced while v5 immediate flights are kept', () => {
+test('save-format v4 level-60 backlog flights are reduced while save-format v5 immediate flights are kept', () => {
   assert.equal(Rules.normalizeSavedFlightUnits(276, 60, 4), 1);
   assert.equal(Rules.normalizeSavedFlightUnits(5, 59, 4), 5);
   assert.equal(Rules.normalizeSavedFlightUnits(5, 60, 3), 5);

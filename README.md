@@ -1,6 +1,8 @@
 # Towerlink — browser strategy game
 
-**Updated build:** tower link-capacity badges, immediate level-60 relays, team-aware coloured routes, welcome-screen instructions and a live top-five leaderboard (v4.4.0 static assets).
+**Project version: 0.4.6 (pre-1.0 playable build).** Towerlink is still under active development; this is an early playable version, not a finished 1.0 release.
+
+**Updated build:** later-level starting-strength balancing, capacity-aware rival AI, tower link-capacity badges, immediate level-60 relays, team-aware coloured routes, welcome-screen instructions and a live top-five leaderboard (Towerlink version 0.4.6).
 
 Towerlink is a small, mobile-friendly strategy game that runs in a web browser. The player connects towers, sends soldiers along directional routes, captures neutral and rival towers, and works through a six-sector campaign.
 
@@ -38,14 +40,15 @@ The most useful guides are:
 2. [Understanding `main.py` — detailed beginner walkthrough](docs/MAIN_PY_GUIDE.md)
 3. [Game rules — tower growth, 1/2/3 link badges, connections and immediate level-60 relays](docs/GAME_RULES.md)
 4. [API reference — server URLs and examples](docs/API_REFERENCE.md)
+5. [Rival AI guide — how the enemy fills its routes](docs/AI_ROUTE_PLANNER.md)
 
 The file `app/main.py` also contains extensive inline comments and Python docstrings. In particular, the comments explain what each group of functions does, what the database columns mean, how saves are handled, and what each API endpoint is for.
 
 ## What is in the game
 
 - Responsive browser interface for desktop, tablet and mobile.
-- Six campaign sectors.
-- Blue player versus a basic red AI opponent.
+- Six campaign sectors. In levels 5 and 6, the combined starting strength of the red towers is balanced to match the combined starting strength of the blue starting towers, then split evenly across the red towers.
+- Blue player versus a red AI opponent that scans every red tower and fills all currently available outgoing connections, including the second route at level 20 and third route at level 30.
 - Player profiles, scores, wins/losses and saved campaign position.
 - Automatic periodic saves of the active board so a player can resume a sector.
 - Restart control to reset the current sector without deleting the profile or campaign score.
@@ -84,6 +87,7 @@ Towerlink/
 │   ├── PROJECT_GUIDE.md        # Beginner-friendly map of the project
 │   ├── MAIN_PY_GUIDE.md        # Detailed explanation of app/main.py
 │   ├── GAME_RULES.md           # Current gameplay rules
+│   ├── AI_ROUTE_PLANNER.md     # How the rival AI fills its link capacity
 │   └── API_REFERENCE.md        # API URLs and example calls
 ├── data/                       # Local database folder when not using Docker
 ├── Dockerfile                  # Instructions for building the app container
@@ -125,7 +129,7 @@ node --test tests/game-rules.test.cjs
 python -m unittest discover -s tests -p "test_*.py"
 ```
 
-The JavaScript suite contains 21 checks for tower growth, link limits, route direction and immediate level-60 forwarding. The Python suite checks that the welcome-screen leaderboard sorts by points, shows no more than five players, returns fewer when fewer profiles exist, and does not expose private save data.
+The JavaScript suite contains 34 checks for tower growth, campaign starting balance, link limits, rival-AI route expansion, route direction and immediate level-60 forwarding. The Python suite checks that the welcome-screen leaderboard sorts by points, shows no more than five players, returns fewer when fewer profiles exist, and does not expose private save data.
 
 ## Important limitations
 

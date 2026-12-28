@@ -19,6 +19,9 @@
  *   the source tower's level. Level-60 arrivals are forwarded immediately.
  * - Same-team pairs keep only their newest route direction; enemy pairs can
  *   keep one route per team so attacks and counterattacks can flow together.
+ * - The rival AI plans routes for every red tower and fills all currently
+ *   available outgoing slots, including the second and third links unlocked
+ *   at levels 20 and 30.
  */
 (function attachTowerlinkRules(root, factory) {
   const rules = factory();
@@ -90,6 +93,169 @@
   /** Check whether another outgoing route can be added at this level. */
   function canAddLink(level, currentLinkCount) {
     return Math.max(0, Math.floor(Number(currentLinkCount) || 0)) < maxOutgoingLinks(level);
+  }
+
+  /**
+   * Distribute one team's starting strength across the opposing team's
+   * starting towers.
+   *
+   * Campaign levels 5 and 6 use this to stop the red side starting with a much
+   * larger total strength than blue. The total of all source-team tower levels
+   * is split as evenly as possible between the target-team towers. Any
+   * remainder is assigned one point at a time to the first target towers in
+   * map order. For example, 27 blue strength across two red towers becomes
+   * 14 and 13; 30 across three becomes 10, 10 and 10.
+   *
+   * Neutral towers and source-team towers are unchanged. The input array and
+   * its tower objects are not modified. If either team is missing, the
+   * original starting values are returned as shallow copies.
+   */
+  function balanceStartingTeamStrength(towers, sourceTeam = "blue", targetTeam = "red") {
+    const safeTowers = Array.isArray(towers) ? towers : [];
+    const copiedTowers = safeTowers.map((tower) => ({ ...tower }));
+    const sourceTotal = copiedTowers
+      .filter((tower) => tower.team === sourceTeam)
+      .reduce((sum, tower) => sum + normalizeLevel(tower.level ?? tower.units), 0);
+    const targetIndexes = copiedTowers
+      .map((tower, index) => tower.team === targetTeam ? index : -1)
+      .filter((index) => index >= 0);
+
+    if (!sourceTotal || targetIndexes.length === 0) return copiedTowers;
+
+    // Each tower must start at level 1 or higher. In normal campaign maps the
+    // source strength is greater than the number of target towers, so this
+    // minimum does not change the total distributed strength.
+    const distributableTotal = Math.max(sourceTotal, targetIndexes.length);
+    const baseLevel = Math.floor(distributableTotal / targetIndexes.length);
+    const remainder = distributableTotal % targetIndexes.length;
+
+    targetIndexes.forEach((towerIndex, position) => {
+      const balancedLevel = baseLevel + (position < remainder ? 1 : 0);
+      copiedTowers[towerIndex].level = normalizeLevel(balancedLevel);
+      // `units` is retained as a compatibility mirror of the tower's level.
+      copiedTowers[towerIndex].units = copiedTowers[towerIndex].level;
+    });
+
+    return copiedTowers;
+  }
+
+  /**
+   * Plan the rival AI's missing outgoing connections for every eligible tower.
+   *
+   * Earlier versions made only one expansion choice each time the AI timer
+   * fired. That could leave a level-20 tower using only one of its two links,
+   * or a level-30 tower using only one or two of its three links. This planner
+   * scans every owned tower and fills every currently available slot in one
+   * planning pass.
+   *
+   * The planner does not modify the live game. It returns route objects for
+   * game.js to install using setLatestRoute(), which applies the normal route
+   * and in-flight-soldier rules.
+   *
+   * Target preference:
+   * 1. Enemy towers (attack the player first), preferring weaker targets.
+   * 2. Neutral towers (capture more of the map), preferring weaker targets.
+   * 3. Friendly towers (build a support/relay network when no better target is
+   *    available).
+   *
+   * A tower pair that already has a route from this AI team in either
+   * direction is considered occupied. This prevents the AI from creating a
+   * same-team two-way loop. An opposing team's route does NOT block an AI
+   * counterattack, so enemy pairs can still carry traffic in both directions.
+   *
+   * @param {object} options Planning inputs.
+   * @param {Array} options.towers All towers on the current map.
+   * @param {Array} options.edges All allowed neighbour pairs.
+   * @param {Array} options.routes Routes already active on the map.
+   * @param {string} [options.team='red'] Team controlled by the AI.
+   * @param {number} [options.now=0] Current time in milliseconds.
+   * @param {number} [options.minimumSourceLevel=1] Minimum level to start routes.
+   * @returns {Array<{from:number,to:number,team:string,nextSendAt:number}>} New routes.
+   */
+  function planAiConnections({
+    towers = [],
+    edges = [],
+    routes = [],
+    team = 'red',
+    now = 0,
+    minimumSourceLevel = 1,
+  } = {}) {
+    if (!Array.isArray(towers) || !Array.isArray(edges)) return [];
+
+    const safeRoutes = Array.isArray(routes) ? routes.slice() : [];
+    const plannedRoutes = [];
+    const towerById = new Map(towers.map((tower) => [Number(tower?.id), tower]));
+    const safeNow = Number.isFinite(Number(now)) ? Number(now) : 0;
+    const minimumLevel = Math.max(1, Math.floor(Number(minimumSourceLevel) || 1));
+
+    // A same-team connection uses the whole tower pair, regardless of which
+    // endpoint is currently sending. An enemy route is allowed to coexist.
+    function pairAlreadyUsedByAi(fromId, toId) {
+      return safeRoutes.concat(plannedRoutes).some((route) =>
+        String(route?.team || '') === String(team)
+        && ((Number(route?.from) === fromId && Number(route?.to) === toId)
+          || (Number(route?.from) === toId && Number(route?.to) === fromId)));
+    }
+
+    function outgoingCount(sourceId) {
+      return safeRoutes.concat(plannedRoutes).filter((route) =>
+        Number(route?.from) === sourceId && String(route?.team || '') === String(team)).length;
+    }
+
+    // Process stronger towers first. All towers are considered, not just the
+    // single strongest tower, so one busy base cannot starve another base.
+    const sources = towers
+      .filter((tower) => tower && String(tower.team) === String(team)
+        && normalizeLevel(tower.level ?? tower.units) >= minimumLevel)
+      .slice()
+      .sort((a, b) => normalizeLevel(b.level ?? b.units) - normalizeLevel(a.level ?? a.units)
+        || Number(a.id) - Number(b.id));
+
+    for (const source of sources) {
+      const sourceId = Number(source.id);
+      let openSlots = maxOutgoingLinks(source.level ?? source.units) - outgoingCount(sourceId);
+      if (openSlots <= 0) continue;
+
+      // Read the map as an undirected neighbour list, while active routes stay
+      // directional. Duplicate map edges cannot create duplicate targets.
+      const neighbourIds = new Set();
+      for (const edge of edges) {
+        const from = Number(edge?.from);
+        const to = Number(edge?.to);
+        if (from === sourceId && towerById.has(to)) neighbourIds.add(to);
+        else if (to === sourceId && towerById.has(from)) neighbourIds.add(from);
+      }
+
+      const candidates = [...neighbourIds]
+        .filter((targetId) => targetId !== sourceId && !pairAlreadyUsedByAi(sourceId, targetId))
+        .map((targetId) => towerById.get(targetId))
+        .filter(Boolean)
+        .sort((a, b) => {
+          const priority = (tower) => tower.team === team ? 0 : tower.team === 'neutral' ? 1 : 2;
+          const priorityDifference = priority(b) - priority(a);
+          if (priorityDifference) return priorityDifference;
+          return normalizeLevel(a.level ?? a.units) - normalizeLevel(b.level ?? b.units)
+            || Number(a.id) - Number(b.id);
+        });
+
+      for (const target of candidates) {
+        if (openSlots <= 0) break;
+        const targetId = Number(target.id);
+        // Re-check after every planned route. This also protects against a
+        // future change that might add the same edge twice to the map data.
+        if (pairAlreadyUsedByAi(sourceId, targetId)) continue;
+        const newRoute = {
+          from: sourceId,
+          to: targetId,
+          team: String(team),
+          nextSendAt: safeNow + 350,
+        };
+        plannedRoutes.push(newRoute);
+        openSlots -= 1;
+      }
+    }
+
+    return plannedRoutes;
   }
 
   /**
@@ -348,6 +514,8 @@
     applyAttack,
     maxOutgoingLinks,
     canAddLink,
+    balanceStartingTeamStrength,
+    planAiConnections,
     keepLatestRoutePerPair,
     removeReverseDirectionFlights,
     replaceRouteForPair,

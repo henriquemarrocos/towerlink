@@ -2,6 +2,15 @@
 
 This file describes the rules implemented in the current game. The pure calculations live in `app/static/game-rules.js`; the live browser simulation applies them in `app/static/game.js`.
 
+## Starting-strength balance in campaign levels 5 and 6
+
+The later sectors use a simple starting-strength budget so the red side does not begin with a much larger combined tower level than blue. The game adds together the levels of all blue starting towers, then divides that total as evenly as possible between all red starting towers. Neutral towers are not changed.
+
+- **Level 5 — Overload:** Blue starts with one level-27 Command tower. Red starts with two towers at levels **14 and 13**. Both teams therefore begin with 27 total owned-tower levels.
+- **Level 6 — Final Convergence:** Blue starts with one level-30 Command tower. Red starts with three towers at level **10 each**. Both teams therefore begin with 30 total owned-tower levels.
+
+When the total cannot be divided evenly, the remainder is assigned one level at a time to the first red towers in map order. This changes only the initial red tower levels for a new game or a restarted level; neutral tower strengths and existing saved games are not rewritten. The aim is to give both teams a comparable starting strength budget while preserving the different map layouts and neutral objectives.
+
 ## Tower level is tower strength
 
 A tower has one strength value, displayed as its level. There is no separate pool of soldiers that is spent when the tower sends a group.
@@ -44,6 +53,20 @@ The direction rule depends on who owns the two towers:
 - **Enemy pair (blue-to-red):** both directions may be active at once. Blue can send A → B while red sends B → A as a counterattack. These routes and their soldiers do not cancel one another because they belong to different teams.
 
 The same rule is applied to the player and rival AI. When an older saved game is loaded, duplicate directions from the same sending team are reduced to that team's newest direction, while a blue attack and red counterattack are preserved together.
+
+## Rival AI uses all unlocked connections
+
+The red commander checks every red tower whenever its expansion timer runs. It does not choose only one tower and stop after making one connection. Instead, it scans all eligible red towers and fills every outgoing connection slot that is currently available:
+
+- A red tower at any level from 1 to 19 can use up to one outgoing route.
+- At level 20, the AI looks for and adds a second route if an unused neighbouring target exists.
+- At level 30, the AI looks for and adds a second and third route as needed.
+- A red tower that already uses all of its outgoing slots is left alone until it gains another slot or the map changes.
+- The AI can also use an adjacent friendly red tower as a support/relay destination when there are not enough enemy or neutral targets available.
+
+The AI prefers weaker blue (player) towers first, then weaker neutral towers, and uses friendly red towers as a support option. It checks the map for adjacent towers and skips a pair that already has a red route in either direction, so it never creates a same-team two-way loop. An existing blue route does not block a red counterattack on that enemy pair.
+
+All connections created by the AI use the same route-installation function as player connections. They therefore obey the normal capacity, route-direction, soldier-flight and rendering rules. The AI expansion planner is in `app/static/game-rules.js` as `planAiConnections()` and is covered by automated tests.
 
 ## Sending soldiers
 
@@ -91,7 +114,7 @@ Suppose nine friendly towers send soldiers toward a level-60 forward base:
 - If the tower also generates its own soldier on that same route during that exact tick, the visible flight contains ten soldiers.
 - If an incoming group is split across two or three safe exits, the numbers across all exits still add up to the original incoming count.
 
-This rule prevents a forward base from accumulating soldiers for a long time and releasing them all in one oversized attack. It also prevents relay loops from multiplying soldiers. A saved v4 game is migrated when first opened: old relay queues are discarded and an already-saved oversized flight from a level-60 tower is reduced to its single normal generated soldier.
+This rule prevents a forward base from accumulating soldiers for a long time and releasing them all in one oversized attack. It also prevents relay loops from multiplying soldiers. A game using save format v4 is migrated when first opened: old relay queues are discarded and an already-saved oversized flight from a level-60 tower is reduced to its single normal generated soldier.
 
 ## Enemy attacks and capture
 

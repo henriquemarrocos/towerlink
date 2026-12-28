@@ -22,7 +22,7 @@ Towerlink/
 │   └── static/
 │       ├── index.html          Page layout and button/element structure
 │       ├── styles.css         Colours, layout, animation and mobile styling
-│       ├── game-rules.js       Small, testable tower/game rule functions
+│       ├── game-rules.js       Testable tower rules and the rival AI route planner
 │       └── game.js             Campaign, AI, game loop, controls and rendering
 │
 ├── tests/
@@ -32,6 +32,7 @@ Towerlink/
 ├── docs/
 │   ├── MAIN_PY_GUIDE.md        Detailed beginner's guide to main.py
 │   ├── GAME_RULES.md           Tower growth, link badges, combat and relay rules
+│   ├── AI_ROUTE_PLANNER.md     How the rival AI fills its outgoing routes
 │   ├── API_REFERENCE.md        Server URLs and example requests
 │   └── PROJECT_GUIDE.md        This overview
 │
@@ -44,8 +45,9 @@ Towerlink/
 
 ## Which file should I edit?
 
-- A tower rule is wrong: start with `app/static/game-rules.js` and its tests. The small number badge is drawn by `game.js` and styled by `styles.css`.
+- A tower rule or the enemy AI's connection choices seem wrong: start with `app/static/game-rules.js` and its tests. `planAiConnections()` fills open enemy routes; `game.js` installs those routes into the running match. Read [AI_ROUTE_PLANNER.md](AI_ROUTE_PLANNER.md) for the plain-English explanation. The small number badge is drawn by `game.js` and styled by `styles.css`.
 - A rule seems correct but behaves incorrectly in a match: inspect the simulation in `app/static/game.js`, especially `tick()`, `resolveFlight()` and `connectTowers()`.
+- The starting strength of campaign levels 5 and 6 seems unbalanced: look at the `balanceRedStartToBlueStrength` setting in `game.js` and the `balanceStartingTeamStrength()` helper in `game-rules.js`. That helper shares the blue starting-strength total evenly across red's initial towers.
 - A player profile or save is not working: start with `app/main.py` and `docs/MAIN_PY_GUIDE.md`.
 - A button or label is missing: `app/static/index.html` defines the page structure; `game.js` wires up its behaviour. The player instructions and top-five leaderboard are part of the welcome screen.
 - The page looks wrong on a phone: start with `app/static/styles.css`.

@@ -88,6 +88,9 @@
     },
     {
       title: "Overload", subtitle: "Several routes are open. Expand efficiently and keep your hubs supplied.",
+      // Balance the combined starting strength of the red towers to the blue
+      // Command tower, then split it evenly between the red starting towers.
+      balanceRedStartToBlueStrength: true,
       nodes: [
         [0, 85, 310, "blue", 27, "Command"],
         [1, 260, 125, "neutral", 10, "North Gate"],
@@ -96,25 +99,28 @@
         [4, 470, 125, "neutral", 13, "North Hub"],
         [5, 470, 310, "neutral", 12, "Central Hub"],
         [6, 470, 495, "neutral", 13, "South Hub"],
-        [7, 690, 185, "red", 16, "Forward Base"],
+        [7, 690, 185, "red", 14, "Forward Base"],
         [8, 690, 435, "neutral", 14, "East Hub"],
-        [9, 890, 310, "red", 23, "Rival HQ"],
+        [9, 890, 310, "red", 13, "Rival HQ"],
       ], edges: [[0,1],[0,2],[0,3],[1,4],[2,4],[2,5],[2,6],[3,6],[4,7],[4,5],[5,7],[5,8],[6,8],[7,9],[8,9]],
     },
     {
       title: "Final Convergence", subtitle: "The last sector is heavily defended. Take every tower to finish the campaign.",
+      // The three red starting towers share the same total starting strength
+      // as blue's Command tower, distributed evenly (10 each at this setup).
+      balanceRedStartToBlueStrength: true,
       nodes: [
         [0, 75, 310, "blue", 30, "Command"],
         [1, 235, 145, "neutral", 11, "North Gate"],
         [2, 235, 310, "neutral", 12, "West Hub"],
         [3, 235, 475, "neutral", 11, "South Gate"],
         [4, 430, 105, "neutral", 13, "North Relay"],
-        [5, 430, 265, "red", 17, "Redoubt"],
+        [5, 430, 265, "red", 10, "Redoubt"],
         [6, 430, 455, "neutral", 14, "South Relay"],
         [7, 625, 160, "neutral", 14, "Upper Hub"],
         [8, 625, 360, "neutral", 15, "Lower Hub"],
-        [9, 805, 260, "red", 19, "Fortress"],
-        [10, 930, 465, "red", 24, "Rival HQ"],
+        [9, 805, 260, "red", 10, "Fortress"],
+        [10, 930, 465, "red", 10, "Rival HQ"],
       ], edges: [[0,1],[0,2],[0,3],[1,4],[1,5],[2,5],[2,6],[3,6],[4,7],[5,7],[5,8],[6,8],[7,9],[8,9],[8,10],[9,10]],
     },
   ];
@@ -315,13 +321,19 @@
   function createNewState(level, score) {
     const config = levelConfig(level);
     const now = Date.now();
-    const nodes = config.nodes.map(([id, x, y, team, startingLevel, name]) => {
+    const configuredNodes = config.nodes.map(([id, x, y, team, startingLevel, name]) => {
       const level = Rules.normalizeLevel(startingLevel);
       return {
         id, x, y, team, units: level, name, level, xp: 0,
         dispatchCursor: 0, lastProductionAt: now,
       };
     });
+    // Only the later campaign sectors opt into this starting-balance rule.
+    // The combined red starting strength is matched to blue's combined
+    // starting strength, then distributed evenly across red's starting towers.
+    const nodes = config.balanceRedStartToBlueStrength
+      ? Rules.balanceStartingTeamStrength(configuredNodes, TEAM.BLUE, TEAM.RED)
+      : configuredNodes;
     return {
       version: 5,
       level,
@@ -342,7 +354,7 @@
    *
    * The function does not blindly trust stored JSON: it checks the campaign
    * level, tower IDs, teams, map edges, route owners, link limits and flight
-   * values. It also migrates old v1-v4 saves, where ``units`` was the visible
+   * values. It also migrates older save-format versions 1–4, where ``units`` was the visible
    * strength and ``level`` could be a separate XP counter. The current game uses
    * the old visible strength as the unified level, capped at 60. Version 5 also
    * discards old level-60 relay stockpiles and removes their oversized saved flights.
@@ -396,7 +408,7 @@
       const source = nodes.find((node) => node.id === Number(flight.from));
       return {
         from: Number(flight.from), to: Number(flight.to), team: flight.team,
-        // Old v4 saves could contain the entire accumulated relay queue as one
+        // Old save-format v4 games could contain the entire accumulated relay queue as one
         // huge flight. Version 5 removes that historic backlog on first load.
         units: Rules.normalizeSavedFlightUnits(flight.units, source?.level ?? 1, saved.version),
         progress: clamp(Number(flight.progress) || 0, 0, 0.99),
@@ -747,31 +759,35 @@
   }
 
   /**
-   * Make one simple rival-AI expansion move.
-   * The AI chooses a red tower with spare link capacity, then prefers a nearby
-   * blue tower or a weaker neutral tower. This is a deliberately basic MVP AI.
+   * Let the rival AI fill every currently available outgoing route.
+   *
+   * The rules helper scans ALL red towers in one pass. This is important when
+   * a tower reaches level 20 (two routes) or level 30 (three routes): the AI
+   * should not stop after making just one connection and leave unlocked slots
+   * unused. It also checks other red towers, so a single powerful source does
+   * not prevent the rest of the enemy network from expanding.
+   *
+   * Target priority is enemy blue towers first, then neutral towers, then
+   * friendly red towers as a support/relay option. The helper prevents a second
+   * same-team direction on an already connected pair, but it deliberately
+   * allows a red counterattack opposite an existing blue route.
    */
   function makeAiMove(now) {
-    const redTowers = state.nodes.filter((node) => node.team === TEAM.RED && node.units >= 5);
-    if (!redTowers.length) return;
-    const sources = redTowers.filter((source) => outgoingRoutes(source, TEAM.RED).length < maxOutgoingLinks(source));
-    if (!sources.length) return;
-    const source = sources.sort((a, b) => b.units - a.units)[0];
-    const neighbours = state.edges
-      .filter((edge) => edge.from === source.id || edge.to === source.id)
-      .map((edge) => nodeById(edge.from === source.id ? edge.to : edge.from))
-      .filter((node) => node && node.team !== TEAM.RED && !getRoute(source.id, node.id, TEAM.RED));
-    if (!neighbours.length) return;
-    neighbours.sort((a, b) => {
-      const priorityA = (a.team === TEAM.BLUE ? 100 : 0) - a.units;
-      const priorityB = (b.team === TEAM.BLUE ? 100 : 0) - b.units;
-      return priorityB - priorityA;
+    const plannedRoutes = Rules.planAiConnections({
+      towers: state.nodes,
+      edges: state.edges,
+      routes: state.routes,
+      team: TEAM.RED,
+      now,
+      minimumSourceLevel: 1,
     });
-    const target = neighbours[0];
-    // The rival uses the same team-aware route rule as the player. On a
-    // same-team pair, its newest direction replaces the previous one. Against
-    // a blue tower, a red route can coexist with a blue attack as a counterflow.
-    setLatestRoute({ from: source.id, to: target.id, team: TEAM.RED, nextSendAt: now + 350 });
+
+    // Install every planned link through the regular route function. That
+    // keeps AI connections subject to the exact same ownership, reversal,
+    // flight-cancellation and rendering rules as player connections.
+    for (const route of plannedRoutes) {
+      setLatestRoute(route);
+    }
   }
 
   /**
@@ -968,7 +984,8 @@
    *    immediately without storing arrivals on the tower.
    * 4. Plan each connected source's normal dispatch as a group. Any normal
    *    soldier and relay soldiers sent on the same route in this tick merge.
-   * 5. Let the rival AI make a move when its timer is ready.
+   * 5. Let the rival AI fill all available outgoing link slots when its timer
+   *    is ready; this scans every eligible red tower, not just one tower.
    * 6. Redraw the board and check the win/loss condition.
    */
   function tick() {
